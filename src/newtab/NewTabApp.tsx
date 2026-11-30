@@ -3,34 +3,37 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bookmark, Check, Folder, Layers3, Leaf, LoaderCircle, Pencil, Plus, Search, Settings2, Share2, Trash2, X } from 'lucide-react'
 import { tv } from 'tailwind-variants/lite'
-import { active, children, filterTagSelection, isSavedItem, type Action, type Collection, type Entity, type Link, type Note, type SavedItem, type ShareRecord } from '../core/model'
+import { active, children, filterTagSelection, isSavedItem, type Collection, type Entity, type Link, type Note, type SavedItem, type ShareRecord } from '../core/model'
 import { droppedEpubFiles, isEpubName, parseEpub } from '../core/epub'
 import { putBookBytes } from '../core/epub-storage'
 import { readEpubDropMode, saveEpubDropMode } from '../core/epub-preferences'
 import { EpubDropModal, type EpubModeChoice } from './EpubDropModal'
 import { rpc, syncStatusLabels, type Snapshot } from '../core/protocol'
+import { createLocalLibraryCommand } from '../core/local-library-command'
 import ConnectionForm from './ConnectionForm'
 import SettingsPanel from './SettingsPanel'
 import RecycleBin from './RecycleBin'
 import TabInbox, { useWindowTabs } from './TabInbox'
 import { DragBoard, useDragItem } from './drag'
 import TodoList from './TodoList'
-import ShareManagementPanel from './ShareManagementPanel'
+import { ShareManagementPanel } from './ShareManagementPanel'
 import { ShareModal } from './ShareModal'
 import FluidBackground from './FluidBackground'
 import { Brand, SidebarIdentity } from './SidebarIdentity'
 import ContentPanel from './ContentPanel'
-import Editor, { type Act, type EditorState } from './Editor'
+import { Editor, type EditorState } from './Editor'
+import type { Act } from '../core/local-library-command'
 import { CollectionSection, Empty, NewCollectionDraft, SearchView } from './Library'
 import { Button, Modal, ModalPresence, Tooltip } from './ui'
 import { useInlineTitleEdit } from './useInlineTitleEdit'
 import { Toast } from '../shared/Toast'
 import QuickCollectionGap from './QuickCollectionGap'
-import { closeSavedTabs, collectionTitle, createTabGroup, moveOpenTab, saveTabsBeforeClosing, tabLink, type OpenTab } from './tab-manager'
+import { collectionTitle, createTabGroup, moveOpenTab, tabLink, type OpenTab } from './tab-manager'
+import { openTabWorkflow } from './open-tab-workflow'
 import { documentUrl } from '../core/document-address'
 import { markdownName, readDroppedMarkdown, rememberFile } from '../document/local-files'
 import { SelectionProvider } from './Selection'
-import BatchActions from './BatchActions'
+import { BatchActions } from './BatchActions'
 import { TagFilterButton } from './Tags'
 
 const workbench = tv({
@@ -173,10 +176,12 @@ function Workbench({ data, error }: { data: Snapshot | undefined; error: Error |
     return () => { chrome.runtime.onMessage.removeListener(listener); window.removeEventListener('online', online); window.removeEventListener('keydown', shortcut) }
   }, [client, data?.sourceId])
   function receive(state: Snapshot) { client.setQueryData(stateKey, state); setMessage('') }
-  async function act(action: Action): Promise<boolean> {
-    try { const response = await rpc({ type: 'action', sourceId: data!.sourceId!, action }); if (response.snapshot) receive(response.snapshot); return true }
-    catch (error) { setMessage(error instanceof Error ? error.message : '操作失败'); return false }
-  }
+  const act = useMemo(() => createLocalLibraryCommand({
+    sourceId: () => data?.sourceId,
+    sendAction: (sourceId, action) => rpc({ type: 'action', sourceId, action }),
+    receiveSnapshot: receive,
+    reportError: setMessage,
+  }), [data?.sourceId, client])
   const notices = <><Toast message={message} onClose={() => setMessage('')} /><Toast message={error?.message ?? ''}><Button onClick={() => void client.invalidateQueries({ queryKey: stateKey })}>重试</Button></Toast><Toast message={data?.error ?? ''} /></>
   if (!data) return <>{notices}<main className={styles.loading()}><Leaf size={32} /><p>{error ? '加载失败' : '正在加载…'}</p></main></>
   if (!data.document) return <>{notices}<main className={styles.onboarding()}><section className={styles.panel()}><Brand /><h1 className={styles.connectTitle()}>连接收藏库</h1><ConnectionForm connected={false} done={receive} onError={setMessage} /></section></main></>
@@ -207,11 +212,11 @@ function Workbench({ data, error }: { data: Snapshot | undefined; error: Error |
     const snapshot = tabs.map(tab => ({ ...tab }))
     const targetSpace = space.id
     try {
-      if (!await saveTabsBeforeClosing(snapshot, pendingClosures, unsaved => act({ type: 'collect-tabs', parentId: targetSpace, title: collectionTitle(), links: unsaved.map(tabLink) }))) return
+      const notices = new Set<string>()
+      const result = await openTabWorkflow.collectAndCloseTabs(snapshot, pendingClosures, unsaved => act({ type: 'collect-tabs', parentId: targetSpace, title: collectionTitle(), links: unsaved.map(tabLink) }), message => notices.add(message))
+      if (!result.saved) return
       setSelected(targetSpace); setPage('space'); setInboxOpen(false)
       setCollectionReveal(value => value + 1)
-      const notices = new Set<string>()
-      await closeSavedTabs(snapshot, pendingClosures, message => notices.add(message))
       if (notices.size) setMessage([...notices].join('；'))
     } finally { collectingRef.current = false; setCollecting(false); refreshTabs() }
   }
@@ -375,8 +380,8 @@ function Workbench({ data, error }: { data: Snapshot | undefined; error: Error |
     <BatchActions key={data.sourceId} doc={doc} sourceId={data.sourceId!} spaceId={space?.id} tabs={tabs} act={act} notify={setMessage} refreshTabs={refreshTabs} reveal={reveal} />
     <ModalPresence>{searchOpen && <Modal title="搜索收藏" close={() => setSearchOpen(false)} size="search"><SearchView doc={doc} act={act} edit={setEditor} locate={locate} onShare={(note, share) => setSharingTarget({ kind: 'note', note, share })} quarkConnected={quarkConnected} uploadingBookIds={uploadingBookIds} onUploadBookQuark={book => void uploadBookToQuarkClient(book.id)} /></Modal>}</ModalPresence>
     <ModalPresence>{pendingEpubDrop && <EpubDropModal fileNames={pendingEpubDrop.books.map(book => book.fileName)} quarkConnected={quarkConnected} fallbackReason={pendingEpubDrop.fallbackReason} busy={epubBusy} onClose={() => setPendingEpubDrop(null)} onConfirm={(mode, remember) => { void (async () => { if (remember) await saveEpubDropMode(mode); await commitEpubDrop(pendingEpubDrop.target, pendingEpubDrop.books, mode) })() }} />}</ModalPresence>
-    <ModalPresence>{editor && <Editor key={'entity' in editor ? editor.entity.id : editor.kind} state={editor} doc={doc} act={act} close={() => setEditor(null)} />}</ModalPresence>
-    <ModalPresence>{sharingTarget && <ShareModal target={sharingTarget} share={sharingTarget.share} doc={doc} act={act} close={() => setSharingTarget(null)} onNavigateToShares={() => { setSharingTarget(null); setPage('shares') }} onNavigateToSettings={() => { setSharingTarget(null); setPage('settings') }} />}</ModalPresence>
+    <ModalPresence>{editor && <Editor key={'entity' in editor ? editor.entity.id : editor.kind} state={editor} doc={doc} act={act} onClose={() => setEditor(null)} />}</ModalPresence>
+    <ModalPresence>{sharingTarget && <ShareModal target={sharingTarget} share={sharingTarget.share} doc={doc} act={act} onClose={() => setSharingTarget(null)} onNavigateToShares={() => { setSharingTarget(null); setPage('shares') }} onNavigateToSettings={() => { setSharingTarget(null); setPage('settings') }} />}</ModalPresence>
   </div></DragBoard></SelectionProvider>
 }
 function SpaceRow({ item, selected, select, remove, isEditing = false, onStartEdit, onEndEdit, act }: { item: Entity; selected: boolean; select: () => void; remove: () => void; isEditing?: boolean; onStartEdit?: () => void; onEndEdit?: () => void; act: Act }) {

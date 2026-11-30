@@ -13,26 +13,29 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { Collection, Document, Note, ShareRecord } from '../core/model'
-import type { Act } from './Editor'
+import type { Act } from '../core/local-library-command'
 import { Button, Modal, ModalPresence } from './ui'
 import { formStyles } from './form-styles'
 import { Toast } from '../shared/Toast'
 import { DatePicker } from './DatePicker'
-import { collectionToMarkdown, deleteTextShare, updateTextShare, validateTextShareLength } from '../core/see'
+import { createTextShare, deleteTextShare, updateTextShare } from '../core/see'
+import { createShareRecordLifecycle, readShareContent, ShareRemoteDeleteError } from '../core/share-record-lifecycle'
 
 const fields = formStyles()
 
-export default function ShareManagementPanel({
-  doc,
-  act,
-  onLocateEntity,
-  onLocateNote,
-}: {
+export type ShareManagementPanelProps = {
   doc: Document
   act: Act
   onLocateEntity?: (entityId: string) => void
   onLocateNote?: (entityId: string) => void
-}) {
+}
+
+export function ShareManagementPanel({
+  doc,
+  act,
+  onLocateEntity,
+  onLocateNote,
+}: ShareManagementPanelProps) {
   const locateTarget = onLocateEntity ?? onLocateNote
   const [activeTab, setActiveTab] = useState<'all' | 'collection' | 'note'>('all')
   const [editingShare, setEditingShare] = useState<ShareRecord | null>(null)
@@ -228,7 +231,7 @@ export default function ShareManagementPanel({
             doc={doc}
             seeApiKey={seeApiKey}
             act={act}
-            close={() => setEditingShare(null)}
+            onClose={() => setEditingShare(null)}
             onSuccess={() => {
               setEditingShare(null)
               setMessage('分享已更新至最新内容')
@@ -244,7 +247,7 @@ export default function ShareManagementPanel({
             share={deletingShare}
             seeApiKey={seeApiKey}
             act={act}
-            close={() => setDeletingShare(null)}
+            onClose={() => setDeletingShare(null)}
             onSuccess={() => {
               setDeletingShare(null)
               setMessage('分享已下线并删除')
@@ -263,14 +266,14 @@ function EditShareModal({
   doc,
   seeApiKey,
   act,
-  close,
+  onClose,
   onSuccess,
 }: {
   share: ShareRecord
   doc: Document
   seeApiKey: string
   act: Act
-  close: () => void
+  onClose: () => void
   onSuccess: () => void
 }) {
   const isCollection = share.entityKind === 'collection'
@@ -282,30 +285,15 @@ function EditShareModal({
   const [expireAt, setExpireAt] = useState<number | null>(share.expireAt ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [lengthError, setLengthError] = useState('')
+  const lifecycle = useMemo(() => createShareRecordLifecycle({ createRemote: createTextShare, updateRemote: updateTextShare, deleteRemote: deleteTextShare, dispatch: act, createId: () => crypto.randomUUID() }), [act])
 
-  const collectionMd = useMemo(() => {
-    if (!isCollection || !entityAlive) return null
-    return collectionToMarkdown(doc, share.entityId, { includeNotes: share.includeNotes })
-  }, [doc, isCollection, entityAlive, share.entityId, share.includeNotes])
-
-  const contentToSync = isCollection
-    ? (collectionMd?.content ?? '')
-    : (entityAlive && sourceEntity.kind === 'note' ? sourceEntity.body : '')
-
-  const isEmptyCollection = isCollection && collectionMd?.itemCount === 0
-
-  useEffect(() => {
-    if (entityAlive && contentToSync) {
-      try {
-        validateTextShareLength(contentToSync)
-        setLengthError('')
-      } catch (cause) {
-        setLengthError(cause instanceof Error ? cause.message : '内容超过 2MB 限制')
-      }
-    }
-  }, [entityAlive, contentToSync])
-
+  const contentResult = useMemo(() => entityAlive
+    ? readShareContent(doc, { entityKind: share.entityKind, entityId: share.entityId, includeNotes: share.includeNotes, missingMessage: `原${isCollection ? '收藏块' : '笔记'}已被彻底删除，无法抓取最新内容更新公开短链` })
+    : { ok: false as const, error: `原${isCollection ? '收藏块' : '笔记'}已被彻底删除，无法抓取最新内容更新公开短链`, itemCount: 0, noteCount: { shared: 0, unshared: 0 } },
+  [doc, entityAlive, isCollection, share.entityId, share.entityKind, share.includeNotes])
+  const contentToSync = contentResult.ok ? contentResult.content : ''
+  const isEmptyCollection = isCollection && !contentResult.ok && contentResult.itemCount === 0
+  const lengthError = !contentResult.ok && contentResult.itemCount > 0 ? contentResult.error : ''
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!entityAlive) {
@@ -323,21 +311,7 @@ function EditShareModal({
     setBusy(true)
     setError('')
     try {
-      await updateTextShare(seeApiKey, {
-        domain: share.domain,
-        slug: share.slug,
-        title: title.trim() || share.title,
-        content: contentToSync,
-      })
-
-      // Update local entity
-      await act({
-        type: 'update-share',
-        id: share.id,
-        title: title.trim() || share.title,
-        expireAt,
-      })
-
+      await lifecycle.update({ apiKey: seeApiKey, doc, share, title: title.trim() || share.title, expireAt, missingMessage: `原${isCollection ? '收藏块' : '笔记'}已被彻底删除，无法抓取最新内容更新公开短链` })
       onSuccess()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '更新分享失败，请重试')
@@ -347,7 +321,7 @@ function EditShareModal({
   }
 
   return (
-    <Modal title="修改分享内容" close={close} size="regular" overflow="visible">
+    <Modal title="修改分享内容" close={onClose} size="regular" overflow="visible">
       <form onSubmit={submit} className="space-y-[16px]">
         {!entityAlive ? (
           <div className="p-[12px] bg-[#fff1ed] text-[#b14a38] text-[12px] rounded-[8px] border border-solid border-[#ecc9bf]">
@@ -394,7 +368,7 @@ function EditShareModal({
         {error && <Toast message={error} onClose={() => setError('')} />}
 
         <div className="flex items-center justify-end gap-[10px] pt-[12px] border-t border-t-solid border-ui-line">
-          <Button disabled={busy} onClick={close}>取消</Button>
+          <Button disabled={busy} onClick={onClose}>取消</Button>
           <Button
             type="submit"
             tone="primary"
@@ -412,38 +386,28 @@ function DeleteShareModal({
   share,
   seeApiKey,
   act,
-  close,
+  onClose,
   onSuccess,
 }: {
   share: ShareRecord
   seeApiKey: string
   act: Act
-  close: () => void
+  onClose: () => void
   onSuccess: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [remoteFailed, setRemoteFailed] = useState(false)
+  const lifecycle = useMemo(() => createShareRecordLifecycle({ createRemote: createTextShare, updateRemote: updateTextShare, deleteRemote: deleteTextShare, dispatch: act, createId: () => crypto.randomUUID() }), [act])
 
   async function confirmDelete(forceLocalOnly = false) {
     setBusy(true)
     setError('')
     try {
-      if (!forceLocalOnly && seeApiKey) {
-        try {
-          await deleteTextShare(seeApiKey, {
-            domain: share.domain,
-            slug: share.slug,
-          })
-        } catch (cause) {
-          setRemoteFailed(true)
-          throw cause
-        }
-      }
-      // Remove locally directly (bypassing recycle bin)
-      await act({ type: 'delete-share', id: share.id })
+      await lifecycle.remove(seeApiKey, share, forceLocalOnly)
       onSuccess()
     } catch (cause) {
+      if (cause instanceof ShareRemoteDeleteError) setRemoteFailed(true)
       setError(cause instanceof Error ? cause.message : '删除失败')
     } finally {
       setBusy(false)
@@ -451,7 +415,7 @@ function DeleteShareModal({
   }
 
   return (
-    <Modal title="删除分享" close={close} size="regular">
+    <Modal title="删除分享" close={onClose} size="regular">
       <div className="space-y-[16px]">
         <div className="p-[14px] bg-[#fff2ec] rounded-[10px] border border-solid border-[#edd1c6]">
           <p className="text-[13px] font-semibold text-[#8e3b2e] mb-[6px]">
@@ -486,7 +450,7 @@ function DeleteShareModal({
           )}
 
           <div className="flex items-center gap-[8px]">
-            <Button disabled={busy} onClick={close}>取消</Button>
+            <Button disabled={busy} onClick={onClose}>取消</Button>
             <Button
               tone="danger"
               disabled={busy}

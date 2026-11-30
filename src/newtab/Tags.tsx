@@ -4,7 +4,6 @@ import { Check, Filter, MoreHorizontal, Pencil, Search, Tag, Trash2, X } from 'l
 import { tv } from 'tailwind-variants/lite'
 import {
   active,
-  type Action,
   type Document,
   type TagColor,
   type TaggedEntity,
@@ -12,7 +11,7 @@ import {
 } from '../core/model'
 import { Button, Modal } from './ui'
 
-export type TagAct = (action: Action) => Promise<boolean>
+import type { LocalLibraryCommand } from '../core/local-library-command'
 type TagColorChoice = TagColor | 'transparent'
 
 export const tagColorOptions: { value: TagColorChoice; label: string; swatch: string }[] = [
@@ -153,7 +152,7 @@ export function TagPicker({
 }: {
   doc: Document
   target: TaggedEntity
-  act: TagAct
+  act: LocalLibraryCommand
   className?: string
   embedded?: boolean
   autoFocus?: boolean
@@ -259,7 +258,7 @@ export function TagPicker({
   </div>
 }
 
-export function TagAssignmentField({ doc, target, act }: { doc: Document; target: TaggedEntity; act: TagAct }) {
+export function TagAssignmentField({ doc, target, act }: { doc: Document; target: TaggedEntity; act: LocalLibraryCommand }) {
   const currentTarget = (doc.entities[target.id] as TaggedEntity | undefined) ?? target
   const tags = activeTags(doc).filter(tag => (currentTarget.tagIds ?? []).includes(tag.id))
   return <div className="mt-[16px]">
@@ -277,7 +276,7 @@ export function TagAssignmentField({ doc, target, act }: { doc: Document; target
   </div>
 }
 
-export function TagEditModal({ tag, doc, act, close }: { tag: TagRecord; doc: Document; act: TagAct; close: () => void }) {
+export function TagEditModal({ tag, doc, act, close }: { tag: TagRecord; doc: Document; act: LocalLibraryCommand; close: () => void }) {
   const [name, setName] = useState(tag.title)
   const [color, setColor] = useState<TagColorChoice>(tag.color)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -306,7 +305,7 @@ export function TagEditModal({ tag, doc, act, close }: { tag: TagRecord; doc: Do
   </Modal>}</>
 }
 
-export function TagCreateModal({ doc, act, close }: { doc: Document; act: TagAct; close: () => void }) {
+export function TagCreateModal({ doc, act, close }: { doc: Document; act: LocalLibraryCommand; close: () => void }) {
   const [name, setName] = useState('')
   const [color, setColor] = useState<TagColorChoice>('grey')
   const [busy, setBusy] = useState(false)
@@ -343,7 +342,7 @@ export function TagActionMenu({
   doc: Document
   target: TaggedEntity
   label: string
-  act: TagAct
+  act: LocalLibraryCommand
   onDelete: () => void
   deleteLabel: string
   placement?: 'card' | 'collection'

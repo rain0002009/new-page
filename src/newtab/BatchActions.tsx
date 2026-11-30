@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { BookmarkPlus, FolderInput, Group, LoaderCircle, Trash2, X } from 'lucide-react'
 import { active, children, isSavedItem, type Collection, type Document, type SavedItem } from '../core/model'
 import { documentUrl, isMarkdownUrl, readerUrl } from '../core/markdown'
-import type { Act } from './Editor'
+import type { Act } from '../core/local-library-command'
 import { Button, Modal, ModalPresence } from './ui'
 import { useSelection } from './Selection'
-import { closeSavedTabs, collectionTitle, createTabGroup, saveTabsBeforeClosing, tabLink, type OpenTab } from './tab-manager'
+import { collectionTitle, createTabGroup, tabLink, type OpenTab } from './tab-manager'
+import { openTabWorkflow } from './open-tab-workflow'
 
-type Props = { doc: Document; sourceId: string; spaceId?: string; tabs: OpenTab[]; act: Act; notify: (message: string) => void; refreshTabs: () => void; reveal: (spaceId: string) => void }
-export default function BatchActions({ doc, sourceId, spaceId, tabs, act, notify, refreshTabs, reveal }: Props) {
+type BatchActionsProps = { doc: Document; sourceId: string; spaceId?: string; tabs: OpenTab[]; act: Act; notify: (message: string) => void; refreshTabs: () => void; reveal: (spaceId: string) => void }
+export function BatchActions({ doc, sourceId, spaceId, tabs, act, notify, refreshTabs, reveal }: BatchActionsProps) {
   const selection = useSelection()
   const lock = useRef(false)
   const [dialog, setDialog] = useState<'target' | 'delete' | null>(null)
@@ -41,11 +42,11 @@ export default function BatchActions({ doc, sourceId, spaceId, tabs, act, notify
       if (success) { selection.clear(); setDialog(null); reveal(destinationSpace) }
       return
     }
-    if (!await saveTabsBeforeClosing(snapshot, selection.pendingClosures, unsaved => act(target ? { type: 'add-links', parentId: target, links: unsaved.map(tabLink) } : { type: 'collect-tabs', parentId: spaceId, title: collectionTitle(), links: unsaved.map(tabLink) }))) return
+    const result = await openTabWorkflow.collectAndCloseTabs(snapshot, selection.pendingClosures, unsaved => act(target ? { type: 'add-links', parentId: target, links: unsaved.map(tabLink) } : { type: 'collect-tabs', parentId: spaceId, title: collectionTitle(), links: unsaved.map(tabLink) }), notify)
+    if (!result.saved) return
     setDialog(null)
-    const failed = await closeSavedTabs(snapshot, selection.pendingClosures, notify)
-    selection.retain(failed)
-    if (!failed.length) reveal(destinationSpace)
+    selection.retain(result.failed)
+    if (!result.failed.length) reveal(destinationSpace)
   }
   async function group() {
     if (!saved) {
@@ -86,16 +87,7 @@ export default function BatchActions({ doc, sourceId, spaceId, tabs, act, notify
       if (await act({ type: 'delete-items', ids: [...selection.ids] })) { selection.clear(); setDialog(null) }
       return
     }
-    const failed: string[] = []
-    for (const tab of selectedTabs) {
-      try {
-        const current = await chrome.tabs.get(tab.tabId).catch(() => null)
-        if (!current) continue
-        if (current.windowId !== tab.windowId || (current.pendingUrl || current.url) !== tab.url) { notify(`标签页已变化，已保留：${tab.title}`); continue }
-        await chrome.tabs.remove(tab.tabId)
-        selection.pendingClosures.delete(tab.tabId)
-      } catch { failed.push(String(tab.tabId)) }
-    }
+    const failed = await openTabWorkflow.closeTabs(selectedTabs, selection.pendingClosures, notify, 'remove')
     selection.retain(failed)
     if (failed.length) notify('部分标签页无法关闭，请重试')
   }

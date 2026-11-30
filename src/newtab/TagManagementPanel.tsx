@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { BookOpen, ChevronDown, ChevronRight, FileText, Folder, Link2, LocateFixed, Pencil, Plus, Search, Tag, Unlink } from 'lucide-react'
 import { tv } from 'tailwind-variants/lite'
 import { active, tagUsagesByTag, type Document, type TaggedEntity, type TagUsage, type Tag as TagRecord } from '../core/model'
-import type { Act } from './Editor'
+import type { Act } from '../core/local-library-command'
 import { Button } from './ui'
 import { ColorPicker, TagChip, TagCreateModal, TagEditModal } from './Tags'
 

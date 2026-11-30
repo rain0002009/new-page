@@ -3,9 +3,10 @@ import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, clos
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { children, todos, type Document, type Entity } from '../core/model'
-import type { Act } from './Editor'
+import type { Act } from '../core/local-library-command'
 import DragPreview, { animateDrop, snapshotElement } from './DragPreview'
-import { canSortTabs, closeSavedTabs, moveTabsToSlot, moveWholeGroup, saveTabsBeforeClosing, tabLink, type OpenTab, type TabSlot } from './tab-manager'
+import { canSortTabs, moveTabsToSlot, moveWholeGroup, tabLink, type OpenTab, type TabSlot } from './tab-manager'
+import { openTabWorkflow } from './open-tab-workflow'
 import type { QuickCollectionTarget } from './QuickCollectionGap'
 import { useSelection } from './Selection'
 
@@ -178,19 +179,15 @@ export function DragBoard({ doc, tabs, refreshTabs, act, notify, moveTab, childr
       const destination = target.kind === 'trash' ? document.querySelector<HTMLElement>('[data-drop-bin]') : target.kind === 'new-link' ? Array.from(document.querySelectorAll<HTMLElement>(target.collectionId ? `[data-drag-id="${window.CSS.escape(target.collectionId)}"] .card-grid > .link-card` : '.card-grid > .link-card')).find(node => !doc.entities[node.dataset.dragId!]) : document.querySelector<HTMLElement>(`[data-drag-id="${window.CSS.escape(String(active.id))}"]`)
       resolve(success ? destination ?? original : original)
     }
+    async function collectAndClose(snapshot: OpenTab[], save: (unsaved: OpenTab[]) => Promise<boolean>): Promise<boolean> {
+      const result = await openTabWorkflow.collectAndCloseTabs(snapshot, selection.pendingClosures, save, notify)
+      if (result.saved) selection.retain(result.failed)
+      return result.saved
+    }
     if (!source || !target || active.id === over?.id || target.kind === 'content') { resolve(original); return }
     if (target.kind === 'trash') {
       if (source.kind === 'tab') {
-        const failed: string[] = []
-        for (const tab of batch.current.tabs) {
-          try {
-            const current = await chrome.tabs.get(tab.tabId).catch(() => null)
-            if (!current) continue
-            if (current.windowId !== tab.windowId || (current.pendingUrl || current.url) !== tab.url) { failed.push(String(tab.tabId)); notify(`标签页已变化，已保留：${tab.title}`); continue }
-            await chrome.tabs.remove(tab.tabId)
-            selection.pendingClosures.delete(tab.tabId)
-          } catch { failed.push(String(tab.tabId)) }
-        }
+        const failed = await openTabWorkflow.closeTabs(batch.current.tabs, selection.pendingClosures, notify, 'remove')
         selection.retain(failed)
         if (failed.length) notify('部分标签页无法关闭，请重试')
         await settle(failed.length < batch.current.tabs.length, { kind: 'trash' })
@@ -238,22 +235,14 @@ export function DragBoard({ doc, tabs, refreshTabs, act, notify, moveTab, childr
     if (target.kind === 'new-collection') {
       if ((source.kind !== 'saved-item' && source.kind !== 'tab') || (source.kind === 'saved-item' && (source.itemKind === 'note' || source.itemKind === 'book') && batch.current.ids.length < 2)) { resolve(original); return }
       if (batch.current.ids.length > 1) {
-        const success = source.kind === 'saved-item' ? await act({ type: 'collect-items', ids: batch.current.ids, parentId: target.spaceId, title: '新收藏', beforeId: target.beforeId, placement: 'end' }) : await saveTabsBeforeClosing(batch.current.tabs, selection.pendingClosures, unsaved => act({ type: 'collect-tabs', parentId: target.spaceId, title: '新收藏', beforeId: target.beforeId, placement: 'end', links: unsaved.map(tabLink) }))
+        const success = source.kind === 'saved-item' ? await act({ type: 'collect-items', ids: batch.current.ids, parentId: target.spaceId, title: '新收藏', beforeId: target.beforeId, placement: 'end' }) : await collectAndClose(batch.current.tabs, unsaved => act({ type: 'collect-tabs', parentId: target.spaceId, title: '新收藏', beforeId: target.beforeId, placement: 'end', links: unsaved.map(tabLink) }))
         await settle(success, source.kind === 'tab' ? { kind: 'new-link' } : { kind: 'existing' })
-        if (success) {
-          if (source.kind === 'tab') {
-            selection.retain(await closeSavedTabs(batch.current.tabs, selection.pendingClosures, notify))
-          } else selection.clear()
-        }
+        if (success && source.kind === 'saved-item') selection.clear()
         return
       }
-      const success = source.kind === 'tab' ? await saveTabsBeforeClosing([source.tab], selection.pendingClosures, unsaved => act({ type: 'create-collection-with-link', parentId: target.spaceId, beforeId: target.beforeId, source: { kind: 'new', link: tabLink(unsaved[0]) } })) : await act({ type: 'create-collection-with-link', parentId: target.spaceId, beforeId: target.beforeId, source: { kind: 'link', id: source.entityId } })
+      const success = source.kind === 'tab' ? await collectAndClose([source.tab], unsaved => act({ type: 'create-collection-with-link', parentId: target.spaceId, beforeId: target.beforeId, source: { kind: 'new', link: tabLink(unsaved[0]) } })) : await act({ type: 'create-collection-with-link', parentId: target.spaceId, beforeId: target.beforeId, source: { kind: 'link', id: source.entityId } })
       await settle(success, source.kind === 'tab' ? { kind: 'new-link' } : { kind: 'existing' })
-      if (success) {
-        if (source.kind === 'tab') {
-          selection.retain(await closeSavedTabs([source.tab], selection.pendingClosures, notify))
-        } else selection.clear()
-      }
+      if (success && source.kind === 'saved-item') selection.clear()
       return
     }
     if (source.kind === 'todo') {
@@ -267,11 +256,9 @@ export function DragBoard({ doc, tabs, refreshTabs, act, notify, moveTab, childr
       const parentId = target.kind === 'collection' ? entity.id : target.kind === 'saved-item' ? entity.parentId : null
       if (parentId) {
         const snapshot = batch.current.tabs.length ? batch.current.tabs : [source.tab]
-        const success = await saveTabsBeforeClosing(snapshot, selection.pendingClosures, unsaved => act({ type: 'add-links', parentId, links: unsaved.map(tabLink), beforeId: target.kind === 'saved-item' ? target.entityId : undefined }))
+        const success = await collectAndClose(snapshot, unsaved => act({ type: 'add-links', parentId, links: unsaved.map(tabLink), beforeId: target.kind === 'saved-item' ? target.entityId : undefined }))
         await settle(success, { kind: 'new-link', collectionId: parentId })
-        if (success) {
-          selection.retain(await closeSavedTabs(snapshot, selection.pendingClosures, notify))
-        }
+
       }
       else resolve(original)
       return

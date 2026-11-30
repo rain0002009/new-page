@@ -3,7 +3,7 @@ import { useDndContext, useDroppable } from '@dnd-kit/core'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { tv } from 'tailwind-variants/lite'
 import { active, type Document, type Entity } from '../core/model'
-import type { Act } from './Editor'
+import type { Act } from '../core/local-library-command'
 import { Button, Modal, ModalPresence } from './ui'
 
 const styles = tv({

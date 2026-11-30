@@ -2,13 +2,14 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Lock, RefreshCw, Share2 } from 'lucide-react'
 import type { Collection, Document, Note, ShareRecord } from '../core/model'
-import type { Act } from './Editor'
+import type { Act } from '../core/local-library-command'
 import { Button, Modal, Select } from './ui'
 import { formStyles } from './form-styles'
 import { Toast } from '../shared/Toast'
 import { DatePicker } from './DatePicker'
 import Switch from './Switch'
-import { collectionToMarkdown, createTextShare, fetchSeeDomains, updateTextShare, validateTextShareLength } from '../core/see'
+import { createTextShare, deleteTextShare, fetchSeeDomains, updateTextShare } from '../core/see'
+import { createShareRecordLifecycle, readShareContent } from '../core/share-record-lifecycle'
 
 const fields = formStyles()
 
@@ -16,23 +17,25 @@ export type ShareTarget =
   | { kind: 'note'; note: Note }
   | { kind: 'collection'; collection: Collection }
 
+export type ShareModalProps = {
+  target: ShareTarget
+  share?: ShareRecord
+  doc: Document
+  act: Act
+  onClose: () => void
+  onNavigateToShares?: () => void
+  onNavigateToSettings?: () => void
+}
+
 export function ShareModal({
   target,
   share,
   doc,
   act,
-  close,
+  onClose,
   onNavigateToShares,
   onNavigateToSettings,
-}: {
-  target: ShareTarget
-  share?: ShareRecord
-  doc: Document
-  act: Act
-  close: () => void
-  onNavigateToShares?: () => void
-  onNavigateToSettings?: () => void
-}) {
+}: ShareModalProps) {
   const profile = doc.entities.profile
   const seeApiKey = profile?.kind === 'profile' ? profile.seeApiKey?.trim() ?? '' : ''
 
@@ -43,7 +46,7 @@ export function ShareModal({
         share={share}
         doc={doc}
         seeApiKey={seeApiKey}
-        close={close}
+        onClose={onClose}
         onNavigateToShares={onNavigateToShares}
       />
     )
@@ -55,7 +58,7 @@ export function ShareModal({
       doc={doc}
       seeApiKey={seeApiKey}
       act={act}
-      close={close}
+      onClose={onClose}
       onNavigateToSettings={onNavigateToSettings}
     />
   )
@@ -66,20 +69,21 @@ function AlreadySharedModal({
   share,
   doc,
   seeApiKey,
-  close,
+  onClose,
   onNavigateToShares,
 }: {
   target: ShareTarget
   share: ShareRecord
   doc: Document
   seeApiKey: string
-  close: () => void
+  onClose: () => void
   onNavigateToShares?: () => void
 }) {
   const [copied, setCopied] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const lifecycle = useMemo(() => createShareRecordLifecycle({ createRemote: createTextShare, updateRemote: updateTextShare, deleteRemote: deleteTextShare, dispatch: async () => true, createId: () => crypto.randomUUID() }), [])
 
   async function copyLink() {
     try {
@@ -99,27 +103,7 @@ function AlreadySharedModal({
     setSyncing(true)
     setError('')
     try {
-      let content = ''
-      if (target.kind === 'note') {
-        const latest = doc.entities[target.note.id] as Note | undefined
-        if (!latest || latest.purged) throw new Error('原笔记已删除，无法同步')
-        validateTextShareLength(latest.body)
-        content = latest.body
-      } else {
-        const latest = doc.entities[target.collection.id] as Collection | undefined
-        if (!latest || latest.purged) throw new Error('原收藏块已删除，无法同步')
-        const md = collectionToMarkdown(doc, latest.id, { includeNotes: share.includeNotes })
-        if (md.itemCount === 0) throw new Error('当前收藏块没有可导出的有效卡片')
-        validateTextShareLength(md.content)
-        content = md.content
-      }
-
-      await updateTextShare(seeApiKey, {
-        domain: share.domain,
-        slug: share.slug,
-        title: share.title,
-        content,
-      })
+      await lifecycle.sync(seeApiKey, doc, share)
       setMessage('分享内容已同步更新')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '同步更新失败，请重试')
@@ -132,7 +116,7 @@ function AlreadySharedModal({
   const isCollection = target.kind === 'collection'
 
   return (
-    <Modal title={isCollection ? '收藏块已分享' : '笔记已分享'} close={close} size="regular">
+    <Modal title={isCollection ? '收藏块已分享' : '笔记已分享'} close={onClose} size="regular">
       <div className="space-y-[18px]">
         <div className="p-[14px] bg-[#f5f8ee] rounded-[10px] border border-solid border-[#e2e8d8]">
           <p className="text-[11px] text-[#718260] font-medium mb-[6px]">
@@ -186,7 +170,7 @@ function AlreadySharedModal({
             <Button
               tone="primary"
               onClick={() => {
-                close()
+                onClose()
                 onNavigateToShares?.()
               }}
             >
@@ -201,7 +185,7 @@ function AlreadySharedModal({
               {syncing ? '正在同步…' : '同步最新内容'}
             </Button>
           </div>
-          <Button onClick={close}>关闭</Button>
+          <Button onClick={onClose}>关闭</Button>
         </div>
       </div>
     </Modal>
@@ -213,14 +197,14 @@ function CreateShareModal({
   doc,
   seeApiKey,
   act,
-  close,
+  onClose,
   onNavigateToSettings,
 }: {
   target: ShareTarget
   doc: Document
   seeApiKey: string
   act: Act
-  close: () => void
+  onClose: () => void
   onNavigateToSettings?: () => void
 }) {
   const isCollection = target.kind === 'collection'
@@ -242,26 +226,17 @@ function CreateShareModal({
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [lengthError, setLengthError] = useState('')
+  const lifecycle = useMemo(() => createShareRecordLifecycle({ createRemote: createTextShare, updateRemote: updateTextShare, deleteRemote: deleteTextShare, dispatch: act, createId: () => crypto.randomUUID() }), [act])
 
-  // Calculate markdown for collection
-  const collectionMd = useMemo(() => {
-    if (!isCollection) return null
-    return collectionToMarkdown(doc, target.collection.id, { includeNotes })
-  }, [doc, isCollection, target, includeNotes])
-
-  const contentToShare = isCollection ? (collectionMd?.content ?? '') : target.note.body
-  const isEmptyCollection = isCollection && (collectionMd?.itemCount === 0)
-
-  // Check length limit <= 2097152 bytes
-  useEffect(() => {
-    try {
-      validateTextShareLength(contentToShare)
-      setLengthError('')
-    } catch (cause) {
-      setLengthError(cause instanceof Error ? cause.message : '内容超过 2MB 限制')
-    }
-  }, [contentToShare])
+  const contentResult = useMemo(() => readShareContent(doc, {
+    entityKind: isCollection ? 'collection' : 'note',
+    entityId: isCollection ? target.collection.id : target.note.id,
+    includeNotes,
+    missingMessage: '原' + (isCollection ? '收藏块' : '笔记') + '已删除，无法分享',
+  }), [doc, isCollection, target, includeNotes])
+  const contentToShare = contentResult.ok ? contentResult.content : ''
+  const isEmptyCollection = isCollection && !contentResult.ok && contentResult.itemCount === 0
+  const lengthError = !contentResult.ok && contentResult.itemCount > 0 ? contentResult.error : ''
 
   // Fetch domains
   useEffect(() => {
@@ -294,32 +269,18 @@ function CreateShareModal({
     setBusy(true)
     setError('')
     try {
-      const result = await createTextShare(seeApiKey, {
+      const result = await lifecycle.create({
+        apiKey: seeApiKey,
+        doc,
+        target: { entityKind: isCollection ? 'collection' : 'note', entityId: isCollection ? target.collection.id : target.note.id, includeNotes },
         title: title.trim() || defaultTitle,
-        content: contentToShare,
         domain,
-        expire_at: expireAt,
-        custom_slug: customSlug.trim() || undefined,
+        expireAt,
+        customSlug: customSlug.trim() || undefined,
         password: password.trim() || undefined,
       })
-
-      const shareId = crypto.randomUUID()
-      const saved = await act({
-        type: 'add-share',
-        id: shareId,
-        entityKind: isCollection ? 'collection' : 'note',
-        entityId: isCollection ? target.collection.id : target.note.id,
-        domain,
-        slug: result.slug,
-        shortUrl: result.shortUrl,
-        title: title.trim() || defaultTitle,
-        expireAt,
-        hasPassword: !!password.trim(),
-        includeNotes: isCollection ? includeNotes : undefined,
-      })
-
-      if (saved) {
-        close()
+      if (result.saved) {
+        onClose()
       } else {
         setError('分享创建成功，但本地记录保存失败，请刷新查看')
       }
@@ -331,7 +292,7 @@ function CreateShareModal({
   }
 
   return (
-    <Modal title={isCollection ? '分享收藏块' : '分享笔记'} close={close} size="regular" overflow="visible">
+    <Modal title={isCollection ? '分享收藏块' : '分享笔记'} close={onClose} size="regular" overflow="visible">
       <form onSubmit={submit} className="space-y-[16px]">
         {!seeApiKey && (
           <div className="p-[12px] rounded-[8px] bg-[#fff5ea] text-[#9b5837] text-[12px] border border-solid border-[#edd5c0]">
@@ -340,7 +301,7 @@ function CreateShareModal({
               type="button"
               className="ml-[6px] underline font-semibold text-[#804223] cursor-pointer bg-transparent border-0 p-0"
               onClick={() => {
-                close()
+                onClose()
                 onNavigateToSettings?.()
               }}
             >
@@ -351,7 +312,7 @@ function CreateShareModal({
 
         {isEmptyCollection && (
           <div className="p-[12px] rounded-[8px] bg-[#fff5ea] text-[#9b5837] text-[12px] border border-solid border-[#edd5c0]">
-            {includeNotes && collectionMd?.noteCount.unshared
+            {includeNotes && contentResult.noteCount.unshared
               ? '当前收藏块没有可导出的有效卡片（未分享的笔记不会被包含）。'
               : '当前收藏块没有可导出的有效卡片。'}
           </div>
@@ -363,7 +324,7 @@ function CreateShareModal({
           </div>
         )}
 
-        {isCollection && ((collectionMd?.noteCount.shared ?? 0) + (collectionMd?.noteCount.unshared ?? 0)) > 0 && (
+        {isCollection && ((contentResult.noteCount.shared ?? 0) + (contentResult.noteCount.unshared ?? 0)) > 0 && (
           <div>
             <Switch
               label="是否分享笔记"
@@ -373,8 +334,8 @@ function CreateShareModal({
             />
             {includeNotes && (
               <p className="mt-[2px] text-[11px] text-[#718260] leading-relaxed">
-                {collectionMd && collectionMd.noteCount.shared > 0
-                  ? `已并入 ${collectionMd.noteCount.shared} 篇已公开笔记${collectionMd.noteCount.unshared > 0 ? `；其余 ${collectionMd.noteCount.unshared} 篇未分享的笔记不会被包含。` : '。'}`
+                {contentResult.noteCount.shared > 0
+                  ? `已并入 ${contentResult.noteCount.shared} 篇已公开笔记${contentResult.noteCount.unshared > 0 ? `；其余 ${contentResult.noteCount.unshared} 篇未分享的笔记不会被包含。` : '。'}`
                   : '当前收藏块无已公开笔记，未分享的笔记不会被包含。'}
               </p>
             )}
@@ -465,7 +426,7 @@ function CreateShareModal({
         {error && <Toast message={error} onClose={() => setError('')} />}
 
         <div className="flex items-center justify-end gap-[10px] pt-[12px] border-t border-t-solid border-ui-line">
-          <Button disabled={busy} onClick={close}>取消</Button>
+          <Button disabled={busy} onClick={onClose}>取消</Button>
           <Button
             type="submit"
             tone="primary"

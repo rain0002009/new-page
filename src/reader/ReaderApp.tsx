@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, ListTree, PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from 'lucide-react'
 import { tv } from 'tailwind-variants/lite'
 import { computeReadingProgress, parseEpub, type EpubTocItem, type ParsedEpub } from '../core/epub'
+import { createProgressWriter, loadBookSession } from '../core/book-session'
 import { defaultEpubReaderSettings, readEpubExpandedTocIds, readEpubReaderSettings, saveEpubExpandedTocIds, saveEpubReaderSettings, type EpubColumnsMode, type EpubFontWeight, type EpubReaderSettings } from '../core/epub-preferences'
 import { getBookBytes } from '../core/epub-storage'
 import { readLocalSnapshot, storageKey } from '../core/local-workspace'
@@ -97,49 +98,39 @@ export default function ReaderApp() {
   const initialRestoreRatio = useRef<number | null>(null)
   const preserveRatioOnLayout = useRef<number | null>(null)
   const navLockRef = useRef(0)
-  const saveTimer = useRef<number | undefined>(undefined)
   const availableRef = useRef(true)
-  const latestPosition = useRef<{ chapterIndex: number; scrollRatio: number; progress: number }>({
-    chapterIndex: 0,
-    scrollRatio: 0,
-    progress: 0,
-  })
   const [jumpSeq, setJumpSeq] = useState(0)
 
   availableRef.current = available
 
   useDocumentTitle(book?.title ?? parsed?.title)
 
-  const persistProgress = useCallback(async (nextChapter: number, nextRatio: number, nextProgress: number) => {
-    if (!availableRef.current || !bookId || !sourceId) return
-    try {
-      await rpc({
-        type: 'action',
-        sourceId,
-        action: {
-          type: 'edit',
-          id: bookId,
-          patch: {
-            chapterIndex: nextChapter,
-            scrollRatio: nextRatio,
-            progress: nextProgress,
+  const progressWriter = useMemo(() => createProgressWriter({
+    save: async position => {
+      if (!availableRef.current || !bookId || !sourceId) return
+      try {
+        await rpc({
+          type: 'action',
+          sourceId,
+          action: {
+            type: 'edit',
+            id: bookId,
+            patch: {
+              chapterIndex: position.chapterIndex,
+              scrollRatio: position.scrollRatio,
+              progress: position.progress,
+            },
           },
-        },
-      })
-    } catch {
-      /* Preserve reader UI even if background save temporarily fails. */
-    }
-  }, [bookId, sourceId])
-
-  const scheduleSave = useCallback((nextChapter: number, nextRatio: number, nextProgress: number) => {
-    latestPosition.current = { chapterIndex: nextChapter, scrollRatio: nextRatio, progress: nextProgress }
-    setProgress(nextProgress)
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = undefined
-      void persistProgress(nextChapter, nextRatio, nextProgress)
-    }, 300)
-  }, [persistProgress])
+        })
+      } catch {
+        /* Preserve reader UI even if background save temporarily fails. */
+      }
+    },
+    onSchedule: position => setProgress(position.progress),
+  }), [bookId, sourceId])
+  const scheduleSave = useCallback((chapterIndex: number, scrollRatio: number, progress: number) => {
+    progressWriter.schedule({ chapterIndex, scrollRatio, progress })
+  }, [progressWriter])
 
   useEffect(() => {
     void readEpubReaderSettings().then(setSettings)
@@ -151,42 +142,21 @@ export default function ReaderApp() {
       setLoading(true)
       setError('')
       try {
-        if (!bookId || !sourceId) throw new Error('缺少电子书参数，请从收藏块重新打开')
-        const snapshot = await readLocalSnapshot()
+        const session = await loadBookSession({ bookId, sourceId }, {
+          readSnapshot: readLocalSnapshot,
+          readBytes: getBookBytes,
+          downloadBook: async (sourceId, bookId) => { await rpc({ type: 'download-book-quark', sourceId, bookId }) },
+          parseBook: parseEpub,
+          readExpandedTocIds: readEpubExpandedTocIds,
+        })
         if (disposed) return
-        if (snapshot.sourceId !== sourceId) throw new Error('收藏库已切换，请返回当前收藏库打开电子书')
-        const entity = snapshot.document?.entities[bookId]
-        if (entity?.kind !== 'book' || !isActive(snapshot.document!, entity)) {
-          throw new Error(entity?.purged ? '电子书已永久删除' : '电子书已删除或移入回收站')
-        }
-        setBook(entity)
-
-        let bytes = await getBookBytes(entity.id)
-        if (!bytes) {
-          if (entity.storage === 'quark' && entity.quarkFid) {
-            await rpc({ type: 'download-book-quark', sourceId, bookId: entity.id })
-            bytes = await getBookBytes(entity.id)
-          } else {
-            throw new Error('该电子书仅保存在原设备本地，当前设备无法读取')
-          }
-        }
-        if (!bytes) throw new Error('无法读取电子书文件内容，请重试')
-
-        const epub = parseEpub(bytes, entity.fileName)
-        const savedExpanded = await readEpubExpandedTocIds(entity.id)
-        if (disposed) return
-        const restoredChapter = Math.max(0, Math.min(epub.chapters.length - 1, entity.chapterIndex))
-        initialRestoreRatio.current = entity.scrollRatio
-        latestPosition.current = {
-          chapterIndex: restoredChapter,
-          scrollRatio: entity.scrollRatio,
-          progress: entity.progress,
-        }
-        setParsed(epub)
-        setExpandedTocIds(new Set(savedExpanded))
-        setActiveTocId(findFirstTocIdForChapter(epub.toc, restoredChapter))
-        setChapterIndex(restoredChapter)
-        setProgress(entity.progress)
+        initialRestoreRatio.current = session.position.scrollRatio
+        setBook(session.book)
+        setParsed(session.epub)
+        setExpandedTocIds(new Set(session.expandedTocIds))
+        setActiveTocId(findFirstTocIdForChapter(session.epub.toc, session.position.chapterIndex))
+        setChapterIndex(session.position.chapterIndex)
+        setProgress(session.position.progress)
         setAvailable(true)
       } catch (cause) {
         if (!disposed) {
@@ -214,14 +184,7 @@ export default function ReaderApp() {
     }
     chrome.storage.onChanged.addListener(onChanged)
 
-    const flush = () => {
-      if (saveTimer.current) {
-        clearTimeout(saveTimer.current)
-        saveTimer.current = undefined
-        const pos = latestPosition.current
-        void persistProgress(pos.chapterIndex, pos.scrollRatio, pos.progress)
-      }
-    }
+    const flush = () => { void progressWriter.flush() }
     window.addEventListener('pagehide', flush)
     return () => {
       disposed = true
@@ -229,7 +192,7 @@ export default function ReaderApp() {
       window.removeEventListener('pagehide', flush)
       flush()
     }
-  }, [bookId, sourceId, persistProgress])
+  }, [bookId, sourceId, progressWriter])
 
   useEffect(() => {
     const node = viewportRef.current

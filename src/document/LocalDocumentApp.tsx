@@ -1,12 +1,13 @@
 import { documentStyles } from './document-styles'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { documentUrl } from '../core/markdown'
 import { rpc } from '../core/protocol'
 import { readLocalSnapshot } from '../core/local-workspace'
 import { Button } from '../newtab/ui'
 import LocalDocumentSidebar, { FileAccessSettingsButton } from './LocalDocumentSidebar'
 import MarkdownEditor from './LazyMarkdownEditor'
-import { recallFile, rememberFile, markdownName, readFileHandle, relativeFile, type LocalFile, type FileHandle, type LocalImageCleanup } from './local-files'
+import { recallFile, rememberFile, markdownName, readFileHandle, relativeFile, type LocalFile, type FileHandle } from './local-files'
+import { createDraftPersistence, createLocalImageOutbox } from './local-document-session'
 import { fileDirectoryUrl, requireFileUrlAccess } from './local-directory'
 import { Toast } from '../shared/Toast'
 import { urlFilename } from './document-title'
@@ -30,31 +31,20 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
   const selectionEpoch = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout>>()
   const pending = useRef(Promise.resolve())
-  const drafts = useRef(Promise.resolve())
   const recordId = useRef(new URLSearchParams(location.search).get('local') ?? crypto.randomUUID())
   useDocumentTitle(file?.title)
-  function persist(value: LocalFile, id: string, acknowledged: LocalImageCleanup[] = []) {
-    const task = drafts.current.catch(() => {}).then(() => rememberFile(value, id, acknowledged))
-    drafts.current = task.then(() => {}, () => {})
-    return task
-  }
-  async function notifyImages(value: LocalFile, id: string) {
-    try {
-      for (const entry of [...(value.pendingImageCleanup ?? [])]) {
-        await rpc({ type: 'local-image-document', id, aliases: value.imageAliasIds, previous: entry.before, body: entry.after, sourceId: entry.sourceId })
-        const selected = current.current
-        const latest = selected && selected.handle === value.handle ? selected : value
-        await persist(latest, id, [entry])
-        value.pendingImageCleanup = latest.pendingImageCleanup
-      }
-      await rpc({ type: 'local-image-document', id, aliases: value.imageAliasIds, body: value.baseline, sourceId: value.imageSourceId })
+  const persist = useMemo(() => createDraftPersistence(rememberFile), [])
+  const notifyImages = useMemo(() => createLocalImageOutbox({
+    notify: async update => { await rpc({ type: 'local-image-document', ...update }) },
+    persist,
+    getCurrent: () => current.current,
+    onSettled: value => {
       if (current.current?.handle === value.handle && value.writable !== false && !dirty.current && !conflictRef.current) setError('')
-      return true
-    } catch (cause) {
-      if (current.current?.handle === value.handle) setError(`文件已保存；图床清理通知待重试：${cause instanceof Error ? cause.message : '扩展后台暂时不可用'}`)
-      return false
-    }
-  }
+    },
+    onRetry: (value, cause) => {
+      if (current.current?.handle === value.handle) setError(`文件已保存；图床清理通知待重试：${cause.message}`)
+    },
+  }), [persist])
   async function show(next: LocalFile, changedDisk?: string, navigate = false) {
     const selection = ++selectionEpoch.current, requestedId = recordId.current
     if (next.handle) {
