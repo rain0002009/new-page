@@ -77,6 +77,15 @@ function tagNameLength(value: string) {
   return Array.from(value).length
 }
 
+// Check composedPath() so clicks on controls unmounted synchronously by React handlers still count as inside.
+function isEventInside(event: MouseEvent, ...containers: (HTMLElement | null)[]) {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : []
+  const target = event.target as Node | null
+  return containers.some(container =>
+    container !== null && (path.includes(container) || (target !== null && container.contains(target)))
+  )
+}
+
 export function TagChip({ tag, className = '' }: { tag: TagRecord; className?: string }) {
   return <span className={`${tagChip({ color: tag.color })} ${className}`} title={tag.title}>{tag.title}</span>
 }
@@ -377,15 +386,15 @@ export function TagActionMenu({
   }, [])
 
   useEffect(() => {
+    if (!open) return
     const close = (event: MouseEvent) => {
-      const node = event.target as Node
-      if (!rootRef.current?.contains(node) && !menuRef.current?.contains(node) && !pickerRef.current?.contains(node)) {
+      if (!isEventInside(event, rootRef.current, menuRef.current, pickerRef.current)) {
         setOpen(false)
         setTagOpen(false)
       }
     }
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !pickerRef.current?.querySelector('dialog[open]')) {
         setOpen(false)
         setTagOpen(false)
       }
@@ -396,7 +405,7 @@ export function TagActionMenu({
       window.removeEventListener('click', close)
       window.removeEventListener('keydown', escape)
     }
-  }, [])
+  }, [open])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -430,12 +439,13 @@ export function TagFilterButton({ doc, spaceId, value, onChange }: { doc: Docume
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const close = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false) }
+    if (!open) return
+    const close = (event: MouseEvent) => { if (!isEventInside(event, rootRef.current)) setOpen(false) }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
     window.addEventListener('click', close)
     window.addEventListener('keydown', escape)
     return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', escape) }
-  }, [])
+  }, [open])
 
   const usedIds = useMemo(() => {
     const ids = new Set<string>()

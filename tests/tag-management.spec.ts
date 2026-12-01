@@ -274,3 +274,36 @@ test('设置页标签管理筛选分两行并新建标签', async () => {
 
   await expect(page.getByRole('button', { name: '展开标签 新标签' })).toBeVisible()
 })
+
+test('从卡片菜单标签弹窗进入编辑并永久删除标签', async () => {
+  const { page } = await openSeededClient()
+  const picker = await openTagPicker(page)
+
+  await picker.getByRole('option', { name: /工作/ }).hover()
+  await picker.getByRole('button', { name: '编辑标签 工作' }).click()
+
+  const editModal = page.getByRole('dialog', { name: '编辑标签' })
+  await expect(editModal).toBeVisible()
+  await editModal.getByRole('button', { name: '删除标签' }).click()
+
+  const confirmModal = page.getByRole('dialog', { name: '永久删除标签' })
+  await expect(confirmModal).toBeVisible()
+  await confirmModal.getByRole('button', { name: '取消' }).click()
+  await expect(editModal).toBeVisible()
+
+  await editModal.getByRole('button', { name: '删除标签' }).click()
+  await expect(confirmModal).toBeVisible()
+  await confirmModal.getByRole('button', { name: '永久删除' }).click()
+
+  await expect(confirmModal).toBeHidden()
+  await expect(editModal).toBeHidden()
+  await expect(picker).toBeVisible()
+  await expect(picker.getByRole('option', { name: /工作/ })).toBeHidden()
+  await expect(page.getByRole('article', { name: '链接 示例链接' }).getByText('工作', { exact: true })).toBeHidden()
+
+  await page.reload()
+  await expect(page.getByRole('article', { name: '链接 示例链接' })).toBeVisible()
+  await expect(page.getByRole('article', { name: '链接 示例链接' }).getByText('工作', { exact: true })).toBeHidden()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await expect(page.getByRole('button', { name: '展开标签 工作' })).toBeHidden()
+})
