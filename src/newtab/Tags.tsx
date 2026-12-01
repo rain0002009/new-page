@@ -364,6 +364,9 @@ export function TagActionMenu({
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
+  const modalDialog = open ? rootRef.current?.closest<HTMLDialogElement>('dialog[open]') : null
+  const inModal = !!modalDialog && modalDialog.matches(':modal')
+  const portalTarget = inModal ? modalDialog : document.body
 
   const updatePositions = useCallback(() => {
     const trigger = rootRef.current?.querySelector('button')
@@ -418,16 +421,25 @@ export function TagActionMenu({
     }
   }, [open, tagOpen, updatePositions])
 
+  useLayoutEffect(() => {
+    if (!open || !inModal) return
+    for (const node of [menuRef.current, pickerRef.current]) {
+      if (!node || !node.isConnected) continue
+      if (node.getAttribute('popover') !== 'manual') node.setAttribute('popover', 'manual')
+      if (!node.matches(':popover-open')) node.showPopover()
+    }
+  }, [open, tagOpen, inModal])
+
   return <div ref={rootRef} className="relative z-[40] cursor-default" data-tag-menu-open={open ? '' : undefined} onPointerDownCapture={event => event.stopPropagation()} onMouseDownCapture={event => event.stopPropagation()} onTouchStartCapture={event => event.stopPropagation()} onDragStartCapture={event => event.stopPropagation()}>
     <Button tone="custom" size="custom" className={actionTrigger({ placement })} aria-label={`更多操作 ${label}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal size={16} /></Button>
-    {open && createPortal(<div ref={menuRef} role="menu" aria-label={`${label}操作`} className="w-[150px] cursor-default rounded-[10px] border border-solid border-[#d7e2cc] bg-[#fffffd] p-[5px] shadow-[0_18px_44px_#334c2b2b]" style={{ position: 'fixed', left: menuPosition.left, top: menuPosition.top, zIndex: 2147483000 }} onPointerDownCapture={event => event.stopPropagation()} onMouseDownCapture={event => event.stopPropagation()} onTouchStartCapture={event => event.stopPropagation()} onClick={event => { if ((event.target as HTMLElement).closest('[data-close-menu]')) { setOpen(false); setTagOpen(false) } }}>
+    {open && createPortal(<div ref={menuRef} role="menu" aria-label={`${label}操作`} className="m-0 right-auto bottom-auto w-[150px] cursor-default rounded-[10px] border border-solid border-[#d7e2cc] bg-[#fffffd] p-[5px] shadow-[0_18px_44px_#334c2b2b]" style={{ position: 'fixed', left: menuPosition.left, top: menuPosition.top, zIndex: 2147483000 }} onPointerDownCapture={event => event.stopPropagation()} onMouseDownCapture={event => event.stopPropagation()} onTouchStartCapture={event => event.stopPropagation()} onClick={event => { if ((event.target as HTMLElement).closest('[data-close-menu]')) { setOpen(false); setTagOpen(false) } }}>
       <button type="button" role="menuitem" className="flex w-full items-center gap-[7px] rounded-[7px] border-0 bg-transparent px-[8px] py-[8px] text-left text-[11px] text-ui-ink hover:bg-[#edf3e4]" onMouseEnter={() => setTagOpen(true)} onFocus={() => setTagOpen(true)} onClick={() => setTagOpen(true)}><Tag size={13} />标签</button>
       {children}
       <button type="button" role="menuitem" className="flex w-full items-center gap-[7px] rounded-[7px] border-0 bg-transparent px-[8px] py-[8px] text-left text-[11px] text-action-danger hover:bg-action-danger-hover" onClick={() => { setOpen(false); onDelete() }}><Trash2 size={13} />{deleteLabel}</button>
-    </div>, document.body)}
-    {open && tagOpen && createPortal(<div ref={pickerRef} className="cursor-default" style={{ position: 'fixed', left: pickerPosition.left, top: pickerPosition.top, zIndex: 2147483000, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }} onPointerDownCapture={event => event.stopPropagation()} onMouseDownCapture={event => event.stopPropagation()} onTouchStartCapture={event => event.stopPropagation()} onMouseEnter={() => setTagOpen(true)}>
+    </div>, portalTarget)}
+    {open && tagOpen && createPortal(<div ref={pickerRef} className="m-0 right-auto bottom-auto border-0 bg-transparent p-0 cursor-default" style={{ position: 'fixed', left: pickerPosition.left, top: pickerPosition.top, zIndex: 2147483000, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }} onPointerDownCapture={event => event.stopPropagation()} onMouseDownCapture={event => event.stopPropagation()} onTouchStartCapture={event => event.stopPropagation()} onMouseEnter={() => setTagOpen(true)}>
       <TagPicker doc={doc} target={target} act={act} />
-    </div>, document.body)}
+    </div>, portalTarget)}
   </div>
 }
 

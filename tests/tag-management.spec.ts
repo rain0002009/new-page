@@ -307,3 +307,53 @@ test('从卡片菜单标签弹窗进入编辑并永久删除标签', async () =>
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await expect(page.getByRole('button', { name: '展开标签 工作' })).toBeHidden()
 })
+
+test('从搜索弹窗卡片菜单进入编辑并永久删除标签', async () => {
+  const { page } = await openSeededClient()
+  await page.getByRole('button', { name: '搜索收藏' }).click()
+  const searchDialog = page.getByRole('dialog', { name: '搜索收藏' })
+  await expect(searchDialog).toBeVisible()
+  await searchDialog.getByLabel('搜索全部收藏').fill('示例链接')
+
+  await searchDialog.getByRole('button', { name: '更多操作 示例链接' }).click()
+  await page.getByRole('menuitem', { name: '标签' }).click()
+  const picker = page.getByRole('dialog', { name: '标签管理' })
+  await expect(picker).toBeVisible()
+
+  await picker.getByRole('option', { name: /工作/ }).hover()
+  await picker.getByRole('button', { name: '编辑标签 工作' }).click()
+
+  const editModal = page.getByRole('dialog', { name: '编辑标签' })
+  await expect(editModal).toBeVisible()
+  await editModal.getByRole('button', { name: '删除标签' }).click()
+
+  const confirmModal = page.getByRole('dialog', { name: '永久删除标签' })
+  await expect(confirmModal).toBeVisible()
+  await confirmModal.getByRole('button', { name: '永久删除' }).click()
+
+  await expect(confirmModal).toBeHidden()
+  await expect(editModal).toBeHidden()
+  await expect(picker.getByRole('option', { name: /工作/ })).toBeHidden()
+})
+
+test('从编辑链接弹窗进入编辑并永久删除标签', async () => {
+  const { page } = await openSeededClient()
+  await page.getByRole('button', { name: '编辑链接' }).click()
+  const editor = page.getByRole('dialog', { name: '编辑链接' })
+  await expect(editor).toBeVisible()
+
+  await editor.getByRole('option', { name: /工作/ }).hover()
+  await editor.getByRole('button', { name: '编辑标签 工作' }).click()
+
+  const editModal = page.getByRole('dialog', { name: '编辑标签' })
+  await expect(editModal).toBeVisible()
+  await editModal.getByRole('button', { name: '删除标签' }).click()
+
+  const confirmModal = page.getByRole('dialog', { name: '永久删除标签' })
+  await expect(confirmModal).toBeVisible()
+  await confirmModal.getByRole('button', { name: '永久删除' }).click()
+
+  await expect(confirmModal).toBeHidden()
+  await expect(editModal).toBeHidden()
+  await expect(editor.getByRole('option', { name: /工作/ })).toBeHidden()
+})
