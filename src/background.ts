@@ -1,4 +1,4 @@
-import { handle, resume } from './core/workspace'
+import { handle, resume, startReadingListSync } from './core/workspace'
 import type { Request } from './core/protocol'
 import { startMarkdownNavigation } from './core/markdown-navigation'
 
@@ -12,3 +12,4 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 })
 void resume()
 startMarkdownNavigation()
+startReadingListSync()

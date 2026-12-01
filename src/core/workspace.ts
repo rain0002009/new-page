@@ -15,6 +15,9 @@ import { executeImageCleanup } from './hosted-image-cleaner'
 import { normalizeImageUrl } from './image-references'
 import { getBookBytes, putBookBytes } from './epub-storage'
 import { executeBookCleanup, queueBookChanges } from './book-cleaner'
+import { createChromeReadingListPort } from './reading-list-adapter'
+import { readReadingListSyncEnabled, saveReadingListSyncEnabled } from './reading-list-preferences'
+import { applyUnreadMarksToNewLinks, createChromeBaselineStore, createReadingListCoordinator, shouldInheritUnreadOnAction } from './reading-list-sync'
 
 let chain: Promise<unknown> = Promise.resolve()
 let bookUploadChain: Promise<unknown> = Promise.resolve()
@@ -40,6 +43,39 @@ function cleanupImages(id: string): Promise<unknown> {
 }
 function cleanupBooks(id: string): Promise<unknown> {
   return executeBookCleanup(id, atomic)
+}
+
+const readingListCoordinator = createReadingListCoordinator({
+  port: createChromeReadingListPort(),
+  baselines: createChromeBaselineStore(),
+  isEnabled: () => readReadingListSyncEnabled(),
+  readActive: () => atomic(root => {
+    if (!root.active || !root.sources[root.active]) return null
+    return { sourceId: root.active, doc: structuredClone(root.sources[root.active].doc) }
+  }),
+  mutateActiveDoc: async mutator => {
+    let changedSource: string | null = null
+    await atomic(root => {
+      if (!root.active || !root.sources[root.active]) return
+      const source = root.sources[root.active]
+      const next = mutator(root.active, source.doc)
+      if (!next || equal(next, source.doc)) return
+      source.doc = next
+      source.status = source.conflicts.length ? 'conflict' : 'pending'
+      source.error = ''
+      changedSource = root.active
+    })
+    if (changedSource) {
+      schedule(changedSource)
+      broadcast()
+    }
+  },
+})
+
+export function startReadingListSync() {
+  const stop = readingListCoordinator.startListening()
+  void readingListCoordinator.reconcile()
+  return stop
 }
 function current(root: Root, id: string) {
   if (root.active !== id || !root.sources[id]) throw new Error('数据源已切换，请在当前页面重试')
@@ -90,6 +126,7 @@ export function synchronize(id: string, repairing = false): Promise<void> {
 async function synchronizeSource(id: string, repairing = false) {
   syncing.add(id)
   let retry = false
+  let activeDocChanged = false
   try {
     const initial = await atomic(root => {
       const source = root.sources[id]
@@ -137,6 +174,7 @@ async function synchronizeSource(id: string, repairing = false) {
       const result = merge(repairing && !remote.doc ? emptyDocument() : source.base, source.doc, remote.doc ?? emptyDocument())
       const before = source.doc
       source.doc = prune(result.doc); source.conflicts = includeCloudConflicts(result.conflicts, source.resolvedRevision === remote.etag ? [] : remote.conflicts)
+      if (root.active === id && !source.conflicts.length && !equal(before, source.doc)) activeDocChanged = true
       queueDocumentImageChanges(root, id, before, source.doc)
       queueBookChanges(root, id, before, source.doc)
       source.base = remote.doc ?? emptyDocument(); source.etag = remote.etag
@@ -180,6 +218,7 @@ async function synchronizeSource(id: string, repairing = false) {
     syncing.delete(id); broadcast()
     if (retry) schedule(id, 1000)
     else { await cleanupImages(id); await cleanupBooks(id) }
+    if (activeDocChanged) await readingListCoordinator.reconcile()
   }
 }
 function hasLocalContent(previous: WorkspaceSource | null | undefined): boolean {
@@ -213,7 +252,7 @@ async function connect(request: ConnectRequest): Promise<Result> {
       root.sources[id].error = error instanceof Error ? error.message : '当前离线，正在显示本地内容'
       return snapshot(root)
     })
-    if (cached) { broadcast(); return { ok: true, snapshot: cached } }
+    if (cached) { await readingListCoordinator.reconcile(); broadcast(); return { ok: true, snapshot: await atomic(root => snapshot(root)) } }
     throw error
   }
   const result = await atomic(root => {
@@ -259,9 +298,14 @@ async function connect(request: ConnectRequest): Promise<Result> {
     if (fromLocal || request.mode === 'migrate') queueNoteChanges(root.sources[id], beforeMigration)
     if (fromLocal && root.active === 'local' && id !== 'local') delete root.sources['local']
     root.active = id
-    return { ok: true, snapshot: snapshot(root) } as const
+    return { ok: true, snapshot: snapshot(root), migratedFromLocal: fromLocal } as const
   })
-  if ('snapshot' in result) { schedule(id); broadcast() }
+  if ('snapshot' in result) {
+    if (result.migratedFromLocal && id !== 'local') await readingListCoordinator.copyBaseline('local', id)
+    await readingListCoordinator.reconcile()
+    schedule(id); broadcast()
+    return { ok: true, snapshot: result.snapshot }
+  }
   return result
 }
 export async function handle(request: Request, tabId?: number): Promise<Result> {
@@ -287,6 +331,12 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
     return { ok: true }
   }
   if (request.type === 'markdown-takeover') { await configureMarkdownNavigation(request.enabled); return { ok: true } }
+  if (request.type === 'reading-list-sync') {
+    await saveReadingListSyncEnabled(request.enabled)
+    await readingListCoordinator.setEnabled(request.enabled)
+    broadcast()
+    return { ok: true, snapshot: await atomic(root => snapshot(root)) }
+  }
   if (request.type === 'open-original') { await openOriginalMarkdown(request.url, tabId); return { ok: true } }
   if (request.type === 'read-markdown') {
     const url = new URL(request.url)
@@ -362,6 +412,7 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
       }
       return { ok: true, snapshot: snapshot(root) } as const
     })
+    if (request.sourceId !== 'local') await readingListCoordinator.copyBaseline(request.sourceId, 'local')
     broadcast()
     return result
   }
@@ -429,17 +480,20 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
     await putBookBytes(info.id, bytes)
     return { ok: true }
   }
-  const result = await atomic(root => {
+  const inheritUnread = request.type === 'action' && shouldInheritUnreadOnAction(request.action)
+    ? await readingListCoordinator.unreadUrls()
+    : new Set<string>()
+  const outcome = await atomic(root => {
     if (request.type === 'snapshot') {
       if (root.active) {
         const source = root.sources[root.active], cleaned = prune(source.doc)
         if (!equal(cleaned, source.doc)) { const before = source.doc; source.doc = cleaned; queueDocumentImageChanges(root, root.active, before, cleaned); queueBookChanges(root, root.active, before, cleaned); source.status = 'pending'; schedule(root.active) }
         if (source.status === 'syncing' && !syncing.has(root.active)) { source.status = 'pending'; schedule(root.active) }
       }
-      return { ok: true, snapshot: snapshot(root) } as const
+      return { response: { ok: true, snapshot: snapshot(root) } as const }
     }
     const source = current(root, request.sourceId)
-    if (request.type === 'export') return { ok: true, backup: source.doc } as const
+    if (request.type === 'export') return { response: { ok: true, backup: source.doc } as const }
     const before = source.doc
     if (request.type === 'action' || request.type === 'save-note') {
       if (request.type === 'save-note') {
@@ -447,6 +501,7 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
         if (!owner || owner.tabId !== tabId || owner.token !== request.token) throw new Error('编辑权已交接，当前草稿已保留，可导出后在新编辑页继续')
       } else if (request.action.type === 'edit' && source.doc.entities[request.action.id]?.kind === 'note') throw new Error('请在拥有编辑权的文档页修改笔记')
       source.doc = apply(source.doc, request.type === 'save-note' ? { type: 'edit', id: request.id, patch: { title: request.title, body: request.body } } : request.action)
+      if (inheritUnread.size) source.doc = applyUnreadMarksToNewLinks(before, source.doc, inheritUnread)
       source.conflicts = source.conflicts.map(conflict => {
         const entity = source.doc.entities[conflict.entityId]
         if (equal(before.entities[conflict.entityId], entity)) return conflict
@@ -461,7 +516,7 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
     } else if (request.type === 'import') {
       if (source.conflicts.length) throw new Error('请先解决同步冲突再导入')
       const imported = prune(readDocument(request.data))
-      if (!request.confirmed && active(source.doc).some(e => e.kind === 'link' || e.kind === 'note' || e.kind === 'book')) return { ok: true, confirmation: '导入会合并备份与当前收藏，重复网址独立保留。是否继续？' } as const
+      if (!request.confirmed && active(source.doc).some(e => e.kind === 'link' || e.kind === 'note' || e.kind === 'book')) return { response: { ok: true, confirmation: '导入会合并备份与当前收藏，重复网址独立保留。是否继续？' } as const }
       const combined = merge(emptyDocument(), source.doc, imported)
       source.doc = combined.doc; source.conflicts = combined.conflicts
     }
@@ -474,10 +529,25 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
       source.error = ''
       schedule(request.sourceId)
     }
-    return { ok: true, snapshot: snapshot(root) } as const
+    const docChanged = !equal(before, source.doc)
+    return {
+      response: { ok: true, snapshot: snapshot(root) } as const,
+      sync: docChanged
+        ? (request.type === 'action'
+          ? { kind: 'mutation' as const, sourceId: request.sourceId, before, after: structuredClone(source.doc), action: request.action }
+          : (request.type === 'resolve' || request.type === 'import')
+            ? { kind: 'reconcile' as const }
+            : null)
+        : null,
+    }
   })
+  if (outcome.sync?.kind === 'mutation') {
+    await readingListCoordinator.syncDocumentMutation(outcome.sync.sourceId, outcome.sync.before, outcome.sync.after, outcome.sync.action)
+  } else if (outcome.sync?.kind === 'reconcile') {
+    await readingListCoordinator.reconcile()
+  }
   if (request.type !== 'snapshot' && request.type !== 'export') broadcast()
-  return result
+  return outcome.response
 }
 export async function resume() {
   const ids = await atomic(root => Object.keys(root.sources))

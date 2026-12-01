@@ -69,8 +69,8 @@ export function Card({ link, doc, act, edit, location, locate }: { link: Link; d
       <Tooltip content="编辑链接">
         <Button tone="custom" size="custom" className={cardAction()} aria-label="编辑链接" onClick={() => edit({ kind: 'edit', entity: link })}><Edit3 size={14} /></Button>
       </Tooltip>
-      <Tooltip content={link.todo ? '移出待办' : '加入待办'}>
-        <Button tone="custom" size="custom" className={cardAction({ tone: link.todo ? 'todo' : 'regular' })} aria-label={link.todo ? '移出待办' : '加入待办'} aria-pressed={link.todo} onClick={() => void act({ type: 'todo', id: link.id, value: !link.todo })}><Bookmark size={15} fill={link.todo ? 'currentColor' : 'none'} /></Button>
+      <Tooltip content={link.todo ? '移出阅读清单' : '加入阅读清单'}>
+        <Button tone="custom" size="custom" className={cardAction({ tone: link.todo ? 'todo' : 'regular' })} aria-label={link.todo ? '移出阅读清单' : '加入阅读清单'} aria-pressed={link.todo} onClick={() => void act({ type: 'todo', id: link.id, value: !link.todo, ...(link.todo ? { intent: 'remove' as const } : {}) })}><Bookmark size={15} fill={link.todo ? 'currentColor' : 'none'} /></Button>
       </Tooltip>
       <TagActionMenu doc={doc} target={link} label={link.title} act={act} onDelete={() => void act({ type: 'delete', id: link.id })} deleteLabel="删除链接" />
     </div>
@@ -541,7 +541,7 @@ export function locationName(doc: Document, entity: Entity) {
   const space = collection?.parentId ? doc.entities[collection.parentId] : null
   return [space?.title, collection?.title].filter(Boolean).join(' / ')
 }
-export function Empty({ icon, title, text, children: content }: { icon: 'collection' | 'todo' | 'search'; title: string; text: string; children?: React.ReactNode }) {
-  const Icon = icon === 'todo' ? Bookmark : icon === 'search' ? Search : Folder
+export function Empty({ icon, title, text, children: content }: { icon: 'collection' | 'reading-list' | 'search'; title: string; text: string; children?: React.ReactNode }) {
+  const Icon = icon === 'reading-list' ? Bookmark : icon === 'search' ? Search : Folder
   return <div className={emptyStyles.base()}><div className={emptyStyles.art()}><Icon size={35} strokeWidth={1.1} /><span className={emptyStyles.badge()}><Plus size={12} /></span></div><h3 className={emptyStyles.title()}>{title}</h3>{text && <p className={emptyStyles.text()}>{text}</p>}{content}</div>
 }

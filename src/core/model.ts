@@ -89,7 +89,7 @@ export type Action =
   | { type: 'collect-tabs'; parentId: string; title: string; links: LinkInput[]; beforeId?: string; placement?: 'top' | 'end' }
   | { type: 'create-collection-with-link'; parentId: string; beforeId?: string; source: { kind: 'link'; id: string } | { kind: 'new'; link: LinkInput } }
   | { type: 'edit'; id: string; patch: { title?: string; url?: string; note?: string; body?: string; collapsed?: boolean; seeApiKey?: string; fluidAnimation?: boolean; storage?: 'local' | 'quark'; quarkFid?: string; fileName?: string; fileSize?: number; progress?: number; chapterIndex?: number; scrollRatio?: number } }
-  | { type: 'todo'; id: string; value: boolean }
+  | { type: 'todo'; id: string; value: boolean; intent?: 'read' | 'remove' }
   | { type: 'sort-todo'; id: string; beforeId?: string }
   | { type: 'move'; id: string; parentId: string | null; beforeId?: string }
   | { type: 'move-items'; ids: string[]; parentId: string; beforeId?: string }
@@ -419,7 +419,7 @@ export function apply(doc: Document, action: Action): Document {
     }
     case 'sort-todo': {
       const entity = requireEntity(next, action.id, 'link') as Link
-      if (!entity.todo) throw new Error('此链接已不在待办中')
+      if (!entity.todo) throw new Error('此链接已不在阅读清单中')
       if (action.beforeId === entity.id) break
       const siblings = todos(next).filter(e => e.id !== entity.id)
       const index = action.beforeId ? siblings.findIndex(e => e.id === action.beforeId) : siblings.length

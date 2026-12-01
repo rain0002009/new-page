@@ -1,6 +1,6 @@
 # 页墟 · Page Garden 隐私政策
 
-更新日期：2026-11-27。适用版本：1.6.0+。
+更新日期：2026-12-01。适用版本：1.7.0+。
 
 ## 维护者与联系方式
 
@@ -11,7 +11,7 @@
 页墟将 Chrome 新标签页用作个人网页资料与笔记的整理入口。为提供用户选择的功能，扩展处理以下数据：
 
 - 当前窗口标签页的网址、标题、图标、排列与原生标签组信息，用于展示待选网页、收藏和标签组操作。扩展没有申请 chrome.history 权限，不读取完整历史记录数据库。
-- 空间、收藏块、收藏链接、标题、备注、Todo、排序、托管 Markdown 笔记正文、EPUB 电子书元数据与阅读进度、回收站内容、昵称和个人偏好，用于保存、搜索、恢复和同步收藏库。
+- 空间、收藏块、收藏链接、标题、备注、阅读清单（兼容旧版 Todo 标记）、排序、托管 Markdown 笔记正文、EPUB 电子书元数据与阅读进度、回收站内容、昵称和个人偏好，用于保存、搜索、恢复和同步收藏库。若用户启用「与浏览器阅读清单联动」，扩展还会通过 `chrome.readingList` 读取并同步当前浏览器阅读清单中的未读/已读状态与未收藏网页条目。
 - 用户主动拖入收藏块的本地 `.epub` 电子书文件，用于在内置阅读器中解析目录、正文与内嵌图片，并按用户选择保存在本机或上传到用户自己的夸克网盘。
 - 用户连接服务所需的账号信息：夸克登录会话 Cookie 与账号标识、WebDAV 地址/用户名/密码，以及可选 s.ee API Key。
 - 用户主动打开或授权的本地 Markdown 文件内容、草稿、基线、文件和目录句柄与路径，用于阅读、写回原文件、浏览目录及在写入失败后恢复。
@@ -57,7 +57,7 @@
 
 Page Garden is maintained by GitHub user rain0002009. Contact: https://github.com/rain0002009/new-page/issues . Do not post credentials or private content in public issues.
 
-The extension processes current-window tab URLs, titles, icons and groups; saved links, notes, EPUB book metadata and reading progress, Todo items, preferences, note shares and recycle-bin data; credentials for user-selected services; local `.epub` books imported by the user; and Markdown files/images the user opens, uploads, or explicitly shares. It does not request Chrome history database access. Workspace data, reader preferences, TOC fold state and credentials are stored in chrome.storage.local; full local Markdown contents, drafts, paths, file/directory handles, and imported or cached EPUB binaries are stored in extension IndexedDB. Local credentials have no additional application-level encryption.
+The extension processes current-window tab URLs, titles, icons and groups; saved links, notes, EPUB book metadata and reading progress, Reading List items (including legacy Todo marks), preferences, note shares and recycle-bin data; and, when Chrome Reading List sync is enabled, unread/read entries via `chrome.readingList`; credentials for user-selected services; local `.epub` books imported by the user; and Markdown files/images the user opens, uploads, or explicitly shares. It does not request Chrome history database access. Workspace data, reader preferences, TOC fold state and credentials are stored in chrome.storage.local; full local Markdown contents, drafts, paths, file/directory handles, and imported or cached EPUB binaries are stored in extension IndexedDB. Local credentials have no additional application-level encryption.
 
 Initial workspace use requires Quark or a compatible HTTPS WebDAV connection. Existing local data remains editable offline. Switching sources retains previous caches and credentials; background retries can include all connected sources. There is currently no one-click sign-out-and-clear-all-sources feature.
 

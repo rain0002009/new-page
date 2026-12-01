@@ -12,6 +12,8 @@ import { Button, Modal, ModalPresence } from './ui'
 import { feedbackStyles, formStyles } from './form-styles'
 import TagManagementPanel from './TagManagementPanel'
 import { defaultEpubDropMode, readEpubDropMode, saveEpubDropMode, type EpubDropMode } from '../core/epub-preferences'
+import { hasReadingListApi } from '../core/reading-list-adapter'
+import { readReadingListSyncEnabled } from '../core/reading-list-preferences'
 
 const styles = tv({
   slots: {
@@ -47,14 +49,17 @@ export default function SettingsPanel({ data, act, receive, onError, onLocateEnt
   const repairRunning = useRef(false)
   const [busy, setBusy] = useState(false)
   const [takeover, setTakeover] = useState(true)
+  const [readingListSync, setReadingListSync] = useState(true)
   const [epubDropMode, setEpubDropMode] = useState<EpubDropMode>(defaultEpubDropMode)
+  const readingListSupported = hasReadingListApi()
   useEffect(() => {
     void chrome.storage.local.get(['markdownTakeover', 'markdownTakeoverError']).then(value => {
       setTakeover(value.markdownTakeover !== false)
       if (value.markdownTakeoverError) onError(String(value.markdownTakeoverError))
     })
     void readEpubDropMode().then(setEpubDropMode)
-  }, [])
+    if (readingListSupported) void readReadingListSyncEnabled().then(setReadingListSync, () => undefined)
+  }, [readingListSupported])
   async function execute(work: () => Promise<void>) {
     setBusy(true)
     try { await work() } catch (error) { onError(error instanceof Error ? error.message : '操作失败，请重试') }
@@ -91,6 +96,7 @@ export default function SettingsPanel({ data, act, receive, onError, onLocateEnt
     <section className={styles.card()}><h2 className={styles.title()}>个人偏好</h2>
       <div className="flex flex-col gap-[16px] mt-[16px]">
         <Switch label="自动接管 Markdown 地址" checked={takeover} disabled={busy} onChange={enabled => { void execute(async () => { await rpc({ type: 'markdown-takeover', enabled }); setTakeover(enabled) }) }} />
+        {readingListSupported && <Switch label="与浏览器阅读清单联动" checked={readingListSync} disabled={busy} onChange={enabled => { void execute(async () => { const result = await rpc({ type: 'reading-list-sync', enabled }); setReadingListSync(enabled); if (result.snapshot) receive(result.snapshot) }) }} />}
         <Switch label="流体背景动画" checked={profile.kind !== 'profile' || profile.fluidAnimation !== false} disabled={busy} onChange={enabled => { void execute(async () => { await act({ type: 'edit', id: 'profile', patch: { fluidAnimation: enabled } }) }) }} />
         <div className="flex items-center justify-between gap-[16px] [@media(max-width:650px)]:flex-col [@media(max-width:650px)]:items-stretch">
           <div className="min-w-0">
@@ -118,7 +124,7 @@ export default function SettingsPanel({ data, act, receive, onError, onLocateEnt
     </section>
     {data.conflicts.length > 0 && <section className={styles.card()}><h2 className={styles.title()}><AlertTriangle size={16} />选择要保留的版本</h2><p className={styles.description()}>两个版本均已保留在本机。处理完后继续同步，你也可以继续整理其他收藏。</p>{data.conflicts.map(conflict => <ConflictChoice key={conflict.id} conflict={conflict} busy={busy} choose={side => void execute(async () => { const result = await rpc({ type: 'resolve', sourceId: data.sourceId!, conflictId: conflict.id, side }); if (result.snapshot) receive(result.snapshot) })} />)}</section>}
     <section className={styles.card()}><h2 className={styles.title()}>连接与同步</h2><p className={styles.description()} role="status">{data.connection ? syncStatusLabels[data.status] : '当前为本地收藏库，仅保存在当前设备。如需多端同步或备份防丢，可连接网盘。'}</p>{data.connection && <div className={styles.sync()}><span>上次同步：{data.lastSync ? new Date(data.lastSync).toLocaleString('zh-CN') : '尚未完成'}</span><div className="flex flex-wrap gap-[8px]"><Button disabled={busy} onClick={() => void execute(async () => { const result = await rpc({ type: 'sync', sourceId: data.sourceId! }); if (result.snapshot) receive(result.snapshot) })}><Cloud size={16} />立即同步</Button>{data.connection?.kind === 'quark' && <Button disabled={busy || data.status === 'syncing' || data.conflicts.length > 0} onClick={() => setRepairOpen(true)}><RotateCcw size={16} />修复夸克同步</Button>}<Button disabled={busy} onClick={() => setDisconnectOpen(true)}><Unlink size={16} />断开云端同步</Button></div></div>}<ConnectionForm key={data.sourceId} initial={data.connection} connected={!!data.connection} done={receive} onError={onError} /></section>
-    <section className={styles.card()}><h2 className={styles.title()}>备份与迁移</h2><p className={styles.description()}>备份包含收藏、完整笔记正文、顺序、待办与回收站；不包含网盘登录信息或 WebDAV 密码。</p>{data.connection?.kind === 'quark' && <p className={styles.description()}>夸克「页墟收藏」中只保留当前收藏.json 和笔记目录中的 Markdown，不保留同步历史。普通同步包含完整笔记正文；独立 Markdown 在新建或编辑保存时更新，网盘中的手工修改不会回写。重要修改前可导出备份。</p>}<div className={styles.backup()}><Button disabled={busy} onClick={() => void execute(async () => {
+    <section className={styles.card()}><h2 className={styles.title()}>备份与迁移</h2><p className={styles.description()}>备份包含收藏、完整笔记正文、顺序、阅读清单与回收站；不包含网盘登录信息或 WebDAV 密码。</p>{data.connection?.kind === 'quark' && <p className={styles.description()}>夸克「页墟收藏」中只保留当前收藏.json 和笔记目录中的 Markdown，不保留同步历史。普通同步包含完整笔记正文；独立 Markdown 在新建或编辑保存时更新，网盘中的手工修改不会回写。重要修改前可导出备份。</p>}<div className={styles.backup()}><Button disabled={busy} onClick={() => void execute(async () => {
       const result = await rpc({ type: 'export', sourceId: data.sourceId! })
       const url = URL.createObjectURL(new Blob([JSON.stringify(result.backup, null, 2)], { type: 'application/json' }))
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = `page-garden-${new Date().toISOString().slice(0, 10)}.json`; anchor.click()
@@ -139,10 +145,10 @@ export default function SettingsPanel({ data, act, receive, onError, onLocateEnt
   </>
 }
 function ConflictChoice({ conflict, busy, choose }: { conflict: Conflict; busy: boolean; choose: (side: 'local' | 'remote') => void }) {
-  const labels: Record<string, string> = { title: '标题', body: '正文', url: '网址', note: '备注', todo: '待办', todoPosition: '待办顺序', position: '顺序', parentId: '位置', collapsed: '折叠状态', seeApiKey: 's.ee API Key', fluidAnimation: '流体背景动画', storage: '存储方式', quarkFid: '夸克文件', progress: '阅读进度', chapterIndex: '章节位置', scrollRatio: '章内滚动', fileName: '文件名' }
+  const labels: Record<string, string> = { title: '标题', body: '正文', url: '网址', note: '备注', todo: '阅读清单', todoPosition: '阅读清单顺序', position: '顺序', parentId: '位置', collapsed: '折叠状态', seeApiKey: 's.ee API Key', fluidAnimation: '流体背景动画', storage: '存储方式', quarkFid: '夸克文件', progress: '阅读进度', chapterIndex: '章节位置', scrollRatio: '章内滚动', fileName: '文件名' }
   return <article className={conflictStyles.item()} aria-label={`冲突 ${conflict.local?.title || conflict.remote?.title || '已删除内容'}`}><h3 className={conflictStyles.title()}>{conflict.local?.title || conflict.remote?.title || '已删除内容'}</h3><p className={feedbackStyles.muted()}>冲突内容：{conflict.fields.map(field => labels[field] || field).join('、')}</p><div className={conflictStyles.versions()}>{(['local', 'remote'] as const).map(side => <div key={side} className={conflictStyles.version()}><span className={conflictStyles.eyebrow()}>{side === 'local' ? '本地版本' : '远端版本'}</span><Version entity={conflict[side]} /><Button disabled={busy} tone="primary" onClick={() => choose(side)}>{side === 'local' ? '保留本地版本' : '保留远端版本'}</Button></div>)}</div></article>
 }
 function Version({ entity }: { entity: Entity | null }) {
   if (!entity || entity.deletedAt !== null || entity.purged) return <p className={conflictStyles.deleted()}>已删除</p>
-  return <div className={conflictStyles.content()}><strong>{entity.title}</strong>{entity.kind === 'profile' && <><span className={conflictStyles.metadata()}>s.ee API Key：{entity.seeApiKey ? `已配置（末尾 ${entity.seeApiKey.slice(-4)}）` : '未配置'}</span><span className={conflictStyles.metadata()}>流体背景动画：{entity.fluidAnimation !== false ? '开启' : '关闭'}</span></>}{entity.kind === 'note' && <p className={conflictStyles.note()}>{entity.body}</p>}{entity.kind === 'book' && <><span className={conflictStyles.metadata()}>文件名：{entity.fileName}</span><span className={conflictStyles.metadata()}>存储：{entity.storage === 'quark' ? '夸克网盘' : '本机阅读'} · 进度 {entity.progress}%</span></>}{entity.kind === 'link' && <><span className={conflictStyles.metadata()}>{entity.url}</span>{entity.note && <p className={conflictStyles.note()}>{entity.note}</p>}<small className={conflictStyles.metadata()}>{entity.todo ? '已加入 Todo' : '未加入 Todo'}</small>{entity.todo && <small className={conflictStyles.metadata()}>待办顺序：{entity.todoPosition ?? entity.position}</small>}</>}<small className={conflictStyles.metadata()}>位置顺序：{entity.position}</small></div>
+  return <div className={conflictStyles.content()}><strong>{entity.title}</strong>{entity.kind === 'profile' && <><span className={conflictStyles.metadata()}>s.ee API Key：{entity.seeApiKey ? `已配置（末尾 ${entity.seeApiKey.slice(-4)}）` : '未配置'}</span><span className={conflictStyles.metadata()}>流体背景动画：{entity.fluidAnimation !== false ? '开启' : '关闭'}</span></>}{entity.kind === 'note' && <p className={conflictStyles.note()}>{entity.body}</p>}{entity.kind === 'book' && <><span className={conflictStyles.metadata()}>文件名：{entity.fileName}</span><span className={conflictStyles.metadata()}>存储：{entity.storage === 'quark' ? '夸克网盘' : '本机阅读'} · 进度 {entity.progress}%</span></>}{entity.kind === 'link' && <><span className={conflictStyles.metadata()}>{entity.url}</span>{entity.note && <p className={conflictStyles.note()}>{entity.note}</p>}<small className={conflictStyles.metadata()}>{entity.todo ? '已加入阅读清单' : '未加入阅读清单'}</small>{entity.todo && <small className={conflictStyles.metadata()}>阅读清单顺序：{entity.todoPosition ?? entity.position}</small>}</>}<small className={conflictStyles.metadata()}>位置顺序：{entity.position}</small></div>
 }

@@ -8,9 +8,15 @@ import DragPreview, { animateDrop, snapshotElement } from './DragPreview'
 import { canSortTabs, moveTabsToSlot, moveWholeGroup, tabLink, type OpenTab, type TabSlot } from './tab-manager'
 import { openTabWorkflow } from './open-tab-workflow'
 import type { QuickCollectionTarget } from './QuickCollectionGap'
+import { saveBrowserReadingToSpace } from './ReadingList'
 import { useSelection } from './Selection'
 
-type DragItem = { kind: 'space' | 'collection' | 'todo'; entityId: string; title: string } | { kind: 'saved-item'; itemKind: 'link' | 'note' | 'book'; entityId: string; title: string } | { kind: 'tab'; tab: OpenTab; title: string } | { kind: 'tab-group'; groupId: number; windowId: number; lastIndex: number; title: string }
+type DragItem =
+  | { kind: 'space' | 'collection' | 'todo'; entityId: string; title: string }
+  | { kind: 'saved-item'; itemKind: 'link' | 'note' | 'book'; entityId: string; title: string }
+  | { kind: 'tab'; tab: OpenTab; title: string }
+  | { kind: 'tab-group'; groupId: number; windowId: number; lastIndex: number; title: string }
+  | { kind: 'browser-reading'; entry: { title: string; url: string }; title: string }
 type DragTarget = DragItem | { kind: 'content' } | { kind: 'trash' } | QuickCollectionTarget | ({ kind: 'tab-slot' } & TabSlot)
 type DropDestination = { kind: 'existing' | 'trash' } | { kind: 'new-link'; collectionId?: string }
 type TabProjection = { tabs: OpenTab[]; height: number; width: number; slot?: TabSlot; target?: DragTarget }
@@ -125,6 +131,7 @@ const collision: CollisionDetection = args => {
     if (source?.kind === 'tab' && item?.kind === 'tab-slot') return source.tab.windowId === item.windowId
     if (source?.kind === 'tab' && item?.kind === 'tab-group') return source.tab.windowId === item.windowId
     if (source?.kind === 'tab' && item?.kind === 'tab') return source.tab.windowId === item.tab.windowId && (item.tab.groupId !== -1 || canSortTabs(source.tab, item.tab))
+    if (kind === 'browser-reading') return target === 'space'
     if (kind === 'todo' || kind === 'space' || kind === 'collection') return target === kind
     return target === 'saved-item' || target === 'collection' || target === 'content' || target === 'new-collection' || (kind === 'saved-item' && target === 'space')
   })
@@ -245,11 +252,18 @@ export function DragBoard({ doc, tabs, refreshTabs, act, notify, moveTab, childr
       if (success && source.kind === 'saved-item') selection.clear()
       return
     }
+    if (source.kind === 'browser-reading') {
+      if (target.kind === 'space') {
+        await settle(await saveBrowserReadingToSpace(act, doc, target.entityId, source.entry))
+      } else resolve(original)
+      return
+    }
     if (source.kind === 'todo') {
       if (target.kind === 'todo') await settle(await act({ type: 'sort-todo', id: source.entityId, beforeId: beforeId(todos(doc), source.entityId, target.entityId) }))
       else resolve(original)
       return
     }
+    if (target.kind === 'browser-reading') { resolve(original); return }
     const entity = doc.entities[target.entityId]
     if (!entity) { resolve(original); return }
     if (source.kind === 'tab') {

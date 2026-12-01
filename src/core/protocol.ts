@@ -14,6 +14,7 @@ export type Request =
   | { type: 'snapshot' }
   | { type: 'read-markdown'; url: string }
   | { type: 'markdown-takeover'; enabled: boolean }
+  | { type: 'reading-list-sync'; enabled: boolean }
   | { type: 'open-original'; url: string }
   | { type: 'note-editor'; sourceId: string; id: string; token: string; takeover?: boolean }
   | { type: 'save-note'; sourceId: string; id: string; token: string; title: string; body: string }
