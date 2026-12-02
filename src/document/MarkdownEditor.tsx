@@ -8,6 +8,7 @@ import { CodeMirrorBlock } from '@milkdown/kit/component/code-block'
 import { readSeeApiKey, uploadImage } from '../core/see'
 import { storageKey } from '../core/local-workspace'
 import { preserveStandardImages } from './image-markdown'
+import { extractMilkdownMetadata, type MarkdownDocumentMeta } from './milkdown-metadata'
 
 // Prevent code blocks from lazy-swapping placeholders and tearing down off-screen,
 // which causes massive layout jumps when scrolling long documents.
@@ -23,14 +24,14 @@ proto.renderPlaceholder = function (this: { initializeCodeMirror: () => void }) 
 proto.scheduleTeardown = function () {}
 proto.teardownCodeMirror = function () {}
 
-export default function MarkdownEditor({ value, readonly, onChange, onError, resource, documentId }: { value: string; readonly: boolean; onChange: (value: string) => void; onError: (message: string) => void; resource?: (url: string, image: boolean) => Promise<string>; documentId?: string }) {
+export default function MarkdownEditor({ value, readonly, onChange, onMeta, onError, resource, documentId }: { value: string; readonly: boolean; onChange: (value: string, meta: MarkdownDocumentMeta) => void; onMeta?: (meta: MarkdownDocumentMeta) => void; onError: (message: string) => void; resource?: (url: string, image: boolean) => Promise<string>; documentId?: string }) {
   const host = useRef<HTMLDivElement>(null)
   const instance = useRef<Crepe>()
   const replacing = useRef(false)
   const renderedDocument = useRef(documentId)
   const [uploadEnabled, setUploadEnabled] = useState<boolean | null>(null)
-  const latest = useRef({ value, readonly, onChange, onError, resource })
-  latest.current = { value, readonly, onChange, onError, resource }
+  const latest = useRef({ value, readonly, onChange, onMeta, onError, resource })
+  latest.current = { value, readonly, onChange, onMeta, onError, resource }
   useEffect(() => {
     let disposed = false, revision = 0
     const refresh = async () => {
@@ -100,7 +101,11 @@ export default function MarkdownEditor({ value, readonly, onChange, onError, res
         return { dom, contentDOM: dom, ignoreMutation: () => true }
       } },
     }, view: () => ({ update(view, previous) {
-      if (!cancelled && !replacing.current && !latest.current.readonly && !previous.doc.eq(view.state.doc)) latest.current.onChange(ctx.get(serializerCtx)(view.state.doc))
+      if (!cancelled && !replacing.current && !latest.current.readonly && !previous.doc.eq(view.state.doc)) {
+        const meta = extractMilkdownMetadata(view.state.doc)
+        latest.current.onMeta?.(meta)
+        latest.current.onChange(ctx.get(serializerCtx)(view.state.doc), meta)
+      }
     } }) })))
     void editor.create().then(() => {
       if (cancelled) { void editor.destroy(); return }
@@ -111,6 +116,7 @@ export default function MarkdownEditor({ value, readonly, onChange, onError, res
         replacing.current = true
         try { editor.editor.action(replaceAll(latest.current.value)) } finally { replacing.current = false }
       }
+      latest.current.onMeta?.(extractMilkdownMetadata(editor.editor.ctx.get(editorViewCtx).state.doc))
     }).catch(error => latest.current.onError(`编辑器加载失败：${error instanceof Error ? error.message : String(error)}`))
     return () => { cancelled = true; uploads.forEach(controller => controller.abort()); instance.current = undefined; void editor.destroy().catch(() => {}) }
   }, [readonly, uploadEnabled])
@@ -125,6 +131,7 @@ export default function MarkdownEditor({ value, readonly, onChange, onError, res
         // Both transactions finish before paint; the editor itself stays mounted.
         if (renderedDocument.current !== documentId) editor.editor.action(replaceAll(''))
         editor.editor.action(replaceAll(value)); renderedDocument.current = documentId
+        latest.current.onMeta?.(extractMilkdownMetadata(editor.editor.ctx.get(editorViewCtx).state.doc))
       } finally { replacing.current = false }
     }
   }, [value, documentId])

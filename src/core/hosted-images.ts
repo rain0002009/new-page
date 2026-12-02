@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
-import { imageReferences, removedImageReferences } from './image-references'
-import type { Document } from './model'
+import { imageReferences, normalizeImageUrl, removedImageUrls } from './image-references'
+import type { Document, Entity, Note } from './model'
 import type { StoredWorkspace } from './local-workspace'
 
 export type ImageCleanup = { sourceId: string; url: string; credential: string; notBefore: number; revision: string }
@@ -16,8 +16,23 @@ export function sourceImageKey(root: StoredWorkspace, sourceId: string): string 
   return profile?.kind === 'profile' ? profile.seeApiKey?.trim() ?? '' : ''
 }
 
-export function queueRemovedImages(root: StoredWorkspace, sourceId: string, before: string, after: string) {
-  const urls = removedImageReferences(before, after)
+function noteImageUrls(note: Note): string[] {
+  return note.imageUrls ?? [...imageReferences(note.body)]
+}
+
+function noteHasImage(note: Entity | undefined, url: string): boolean {
+  if (note?.kind !== 'note' || note.purged) return false
+  return note.imageUrls ? note.imageUrls.includes(url) : imageReferences(note.body).has(url)
+}
+
+function sameUrls(a?: string[], b?: string[]): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  return a.every((value, index) => value === b[index])
+}
+
+function queueRemovedImageUrls(root: StoredWorkspace, sourceId: string, beforeUrls: Iterable<string>, afterUrls: Iterable<string>) {
+  const urls = removedImageUrls(beforeUrls, afterUrls)
   if (!urls.length) return
   const key = sourceImageKey(root, sourceId)
   root.imageCleanup ??= []
@@ -31,26 +46,47 @@ export function queueRemovedImages(root: StoredWorkspace, sourceId: string, befo
   }
 }
 
+export function queueRemovedImages(root: StoredWorkspace, sourceId: string, before: string, after: string) {
+  queueRemovedImageUrls(root, sourceId, imageReferences(before), imageReferences(after))
+}
+
 // Recycle-bin notes retain their references until they are permanently purged.
 export function queueDocumentImageChanges(root: StoredWorkspace, sourceId: string, before: Document, after: Document) {
   for (const note of Object.values(before.entities)) {
     if (note.kind !== 'note' || note.purged) continue
     const next = after.entities[note.id]
-    if (next?.kind === 'note' && !next.purged && next.body === note.body) continue
-    queueRemovedImages(root, sourceId, note.body, next?.kind === 'note' && !next.purged ? next.body : '')
+    if (next?.kind === 'note' && !next.purged && next.body === note.body && sameUrls(note.imageUrls, next.imageUrls)) continue
+    const afterUrls = next?.kind === 'note' && !next.purged ? noteImageUrls(next) : []
+    queueRemovedImageUrls(root, sourceId, noteImageUrls(note), afterUrls)
   }
 }
 
 export function imageIsReferenced(root: StoredWorkspace, url: string): boolean {
   for (const source of Object.values(root.sources)) {
     const notes = [...Object.values(source.doc.entities), ...source.conflicts.flatMap(conflict => [conflict.local, conflict.remote])]
-    if (notes.some(note => note?.kind === 'note' && !note.purged && imageReferences(note.body).has(url))) return true
+    if (notes.some(note => noteHasImage(note ?? undefined, url))) return true
   }
   return Object.values(root.imageDocuments ?? {}).some(document => document.urls.includes(url))
 }
 
-export function updateLocalImageDocument(root: StoredWorkspace, id: string, body: string, previous?: string, sourceId = root.active) {
+function normalizeUrlList(urls: string[]): string[] {
+  return [...new Set(urls.map(normalizeImageUrl).filter((value): value is string => value !== null))]
+}
+
+export function updateLocalImageDocument(
+  root: StoredWorkspace,
+  id: string,
+  body: string,
+  previous?: string,
+  sourceId = root.active,
+  urls?: string[],
+  previousUrls?: string[],
+) {
   root.imageDocuments ??= {}
-  root.imageDocuments[id] = { urls: [...imageReferences(body)] }
-  if (previous !== undefined && sourceId && root.sources[sourceId]) queueRemovedImages(root, sourceId, previous, body)
+  const nextUrls = urls ? normalizeUrlList(urls) : [...imageReferences(body)]
+  root.imageDocuments[id] = { urls: nextUrls }
+  if (previous !== undefined && sourceId && root.sources[sourceId]) {
+    const beforeUrls = previousUrls ? normalizeUrlList(previousUrls) : imageReferences(previous)
+    queueRemovedImageUrls(root, sourceId, beforeUrls, nextUrls)
+  }
 }

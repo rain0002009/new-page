@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, FileText, Folder, ListTree } from 'lucide-re
 import { tv } from 'tailwind-variants/lite'
 import { Button, Tooltip } from '../newtab/ui'
 import DocumentOutline from './DocumentOutline'
+import type { MarkdownHeading } from './milkdown-metadata'
 import { readLocalDirectory, fileAccessMessage, type LocalDirectoryEntry } from './local-directory'
 import { Toast } from '../shared/Toast'
 
@@ -11,8 +12,8 @@ const navigationButton = tv({
   variants: { selected: { true: 'bg-ui-selection text-ui-sage-deep', false: 'bg-transparent text-ui-sage' } },
 })
 
-export default function LocalDocumentSidebar({ body, directory, active, browsing, busy, error, browse, outline, open }: {
-  body: string; directory?: string; active?: string; browsing: boolean; busy: boolean; error: string
+export default function LocalDocumentSidebar({ body, headings, directory, active, browsing, busy, error, browse, outline, open }: {
+  body: string; headings?: MarkdownHeading[]; directory?: string; active?: string; browsing: boolean; busy: boolean; error: string
   browse: () => void; outline: () => void; open: (url: string) => Promise<void>
 }) {
   return <>
@@ -29,7 +30,7 @@ export default function LocalDocumentSidebar({ body, directory, active, browsing
     {browsing && directory ? <nav aria-label="本地目录" className="max-h-[75vh] overflow-auto [@media(max-width:650px)]:max-h-[180px]">
       <p className="m-0 px-[5px] pb-[8px] text-[11px] text-ui-muted [overflow-wrap:anywhere]">{decodeURIComponent(new URL(directory).pathname.split('/').at(-2) ?? '')}</p>
       <DirectoryEntries key={directory} directory={directory} active={active} open={open} />
-    </nav> : <DocumentOutline body={body} />}
+    </nav> : <DocumentOutline body={body} headings={headings} />}
   </>
 }
 

@@ -5980,3 +5980,52 @@ test('文档页标签标题随收藏笔记、本地文件与在线 Markdown 动�
     await localContext.close()
   }
 })
+
+test('笔记编辑时持久化摘要与图床引用，删除笔记直接读取清理', async () => {
+  const { page, context } = await openClient()
+  await connect(page)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByLabel('s.ee API Key', { exact: true }).fill('see-cleanup-test')
+  await page.getByRole('button', { name: '保存 s.ee API Key', exact: true }).click()
+  await expect(page.getByText('s.ee API Key 已保存', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '我的空间', exact: true }).click()
+
+  await context.route('https://s.ee/api/v1/file/upload', route => {
+    const image = { url: 'https://images.example.test/persisted-1.png', hash: 'persisted-hash-1' }
+    imageHistory.push(image)
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, data: image }) })
+  })
+  await context.route('https://images.example.test/**', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="green"/></svg>' }))
+
+  const notePage = await newNote(page, context, '持久化手记', '首段摘要文字')
+  await transferImage(notePage)
+  await expect(notePage.locator('img[src="https://images.example.test/persisted-1.png"]')).toBeVisible()
+  await expect(notePage.getByRole('status')).toContainText('已保存到本机')
+
+  const persisted = await page.evaluate(async () => {
+    const root = (await chrome.storage.local.get('new-page.workspace.v1'))['new-page.workspace.v1'] as StoredWorkspace
+    const source = root.sources[root.active!]
+    const note = Object.values(source.doc.entities).find(e => e.kind === 'note' && e.title === '持久化手记')
+    return note?.kind === 'note' ? { description: note.description, imageUrls: note.imageUrls } : null
+  })
+  expect(persisted).toEqual({
+    description: '首段摘要文字',
+    imageUrls: ['https://images.example.test/persisted-1.png'],
+  })
+
+  const card = page.getByRole('article', { name: '笔记 持久化手记', exact: true })
+  await expect(card).toContainText('首段摘要文字')
+  await card.getByRole('button', { name: '更多操作 持久化手记', exact: true }).click()
+  await page.getByRole('menuitem', { name: '删除笔记', exact: true }).click()
+  await expect(notePage.getByRole('alert')).toContainText('永久删除')
+
+  const result = await page.evaluate(async () => {
+    const key = 'new-page.workspace.v1'
+    const root = (await chrome.storage.local.get(key))[key] as StoredWorkspace
+    root.imageCleanup?.forEach(job => { job.notBefore = 0 })
+    await chrome.storage.local.set({ [key]: root })
+    return chrome.runtime.sendMessage({ type: 'sync', sourceId: root.active })
+  })
+  expect(result.ok).toBe(true)
+  expect(imageDeletes).toEqual(['persisted-hash-1'])
+})

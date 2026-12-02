@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { apply, createDocument, type Document, type Note } from '../../src/core/model'
 import type { StoredWorkspace, WorkspaceSource } from '../../src/core/local-workspace'
 import { imageCredential, imageIsReferenced, queueDocumentImageChanges, queueRemovedImages, sourceImageKey, updateLocalImageDocument } from '../../src/core/hosted-images'
+import { merge } from '../../src/core/merge'
 
 const url = 'https://images.example.test/upload.png'
 const image = `![图片](${url})`
@@ -150,4 +151,29 @@ test('没有 API Key 时仍持久登记待清理地址，恢复配置前不丢�
   expect(root.imageCleanup).toEqual([expect.objectContaining({ sourceId: 'first', url, credential: '' })])
   const restored = structuredClone(root)
   expect(restored.imageCleanup).toEqual(root.imageCleanup)
+})
+
+test('笔记已持久保存 imageUrls 时，删除与引用检查直接读取保存的列表', () => {
+  const cachedUrl = 'https://images.example.test/persisted-only.png'
+  let doc = documentWithNote('不含此链接的纯文本')
+  doc = apply(doc, { type: 'edit', id: 'test-note', patch: { description: '自定义摘要', imageUrls: [cachedUrl] } })
+  const root = workspace(doc)
+  expect(note(doc).description).toBe('自定义摘要')
+  expect(note(doc).imageUrls).toEqual([cachedUrl])
+  expect(imageIsReferenced(root, cachedUrl)).toBe(true)
+
+  const purged = apply(doc, { type: 'delete', id: 'test-note' })
+  root.sources.first.doc = purged
+  queueDocumentImageChanges(root, 'first', doc, purged)
+  expect(root.imageCleanup?.map(job => job.url)).toEqual([cachedUrl])
+  expect(imageIsReferenced(root, cachedUrl)).toBe(false)
+})
+
+test('云端合并时笔记的 description 和 imageUrls 跟随正文胜出方而不产生额外冲突', () => {
+  const base = documentWithNote('旧正文')
+  const local = apply(base, { type: 'edit', id: 'test-note', patch: { title: '本地标题' } })
+  const remote = apply(base, { type: 'edit', id: 'test-note', patch: { body: '远端正文', description: '远端摘要', imageUrls: [url] } })
+  const merged = merge(base, local, remote)
+  expect(merged.conflicts).toEqual([])
+  expect(note(merged.doc)).toMatchObject({ title: '本地标题', body: '远端正文', description: '远端摘要', imageUrls: [url] })
 })

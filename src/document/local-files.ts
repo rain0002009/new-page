@@ -7,8 +7,8 @@ export type DirectoryHandle = FileSystemDirectoryHandle & {
   queryPermission?(options: { mode: 'readwrite' }): Promise<PermissionState>
   requestPermission?(options: { mode: 'readwrite' }): Promise<PermissionState>
 }
-export type LocalImageCleanup = { before: string; after: string; sourceId?: string }
-export type LocalFile = { title: string; body: string; baseline: string; url?: string; dirty?: boolean; writable?: boolean; handle?: FileHandle; directory?: DirectoryHandle; path?: string[]; imageSourceId?: string; imageAliasIds?: string[]; pendingImageCleanup?: LocalImageCleanup[] }
+export type LocalImageCleanup = { before: string; after: string; beforeUrls?: string[]; afterUrls?: string[]; sourceId?: string }
+export type LocalFile = { title: string; body: string; baseline: string; imageUrls?: string[]; baselineImageUrls?: string[]; url?: string; dirty?: boolean; writable?: boolean; handle?: FileHandle; directory?: DirectoryHandle; path?: string[]; imageSourceId?: string; imageAliasIds?: string[]; pendingImageCleanup?: LocalImageCleanup[] }
 export const markdownName = (name: string) => /\.(md|markdown)$/i.test(name)
 export async function readFileHandle(handle: FileHandle, directory?: DirectoryHandle, path?: string[]): Promise<LocalFile> {
   const body = await (await handle.getFile()).text()

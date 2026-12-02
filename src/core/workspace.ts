@@ -321,7 +321,7 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
   }
   if (request.type === 'local-image-document') {
     await atomic(root => {
-      updateLocalImageDocument(root, request.id, request.body, request.previous, request.sourceId)
+      updateLocalImageDocument(root, request.id, request.body, request.previous, request.sourceId, request.urls, request.previousUrls)
       for (const alias of request.aliases ?? []) if (alias !== request.id && root.imageDocuments) delete root.imageDocuments[alias]
     })
     if (request.previous !== undefined) {
@@ -500,7 +500,21 @@ export async function handle(request: Request, tabId?: number): Promise<Result> 
         const owner = root.editors?.[`${request.sourceId}:${request.id}`]
         if (!owner || owner.tabId !== tabId || owner.token !== request.token) throw new Error('编辑权已交接，当前草稿已保留，可导出后在新编辑页继续')
       } else if (request.action.type === 'edit' && source.doc.entities[request.action.id]?.kind === 'note') throw new Error('请在拥有编辑权的文档页修改笔记')
-      source.doc = apply(source.doc, request.type === 'save-note' ? { type: 'edit', id: request.id, patch: { title: request.title, body: request.body } } : request.action)
+      source.doc = apply(
+        source.doc,
+        request.type === 'save-note'
+          ? {
+              type: 'edit',
+              id: request.id,
+              patch: {
+                title: request.title,
+                body: request.body,
+                ...(request.description !== undefined ? { description: request.description } : {}),
+                ...(request.imageUrls !== undefined ? { imageUrls: request.imageUrls } : {}),
+              },
+            }
+          : request.action
+      )
       if (inheritUnread.size) source.doc = applyUnreadMarksToNewLinks(before, source.doc, inheritUnread)
       source.conflicts = source.conflicts.map(conflict => {
         const entity = source.doc.entities[conflict.entityId]

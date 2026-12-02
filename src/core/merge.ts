@@ -153,9 +153,18 @@ export function merge(inputBase: Document, inputLocal: Document, inputRemote: Do
     const fields: string[] = []
     for (const field of Object.keys(rv)) {
       if (field === 'updatedAt') { result[field] = Math.max(l.updatedAt, r.updatedAt); continue }
+      if (l.kind === 'note' && (field === 'description' || field === 'imageUrls')) continue
       if (equal(lv[field], rv[field]) || equal(rv[field], bv[field])) continue
       if (equal(lv[field], bv[field])) result[field] = rv[field]
       else fields.push(field)
+    }
+    if (l.kind === 'note' && r.kind === 'note') {
+      const remoteBodyWon = equal(lv.body, bv.body) && !equal(rv.body, bv.body)
+      const winner = remoteBodyWon ? r : (result.body === r.body && l.description === undefined && l.imageUrls === undefined ? r : l)
+      if (winner.description !== undefined) result.description = winner.description
+      else delete result.description
+      if (winner.imageUrls !== undefined) result.imageUrls = structuredClone(winner.imageUrls)
+      else delete result.imageUrls
     }
     doc.entities[id] = result as unknown as Entity
     if (fields.length) conflicts.push(conflict(id, fields, local, remote))

@@ -16,6 +16,8 @@ export type LocalImageDocumentUpdate = {
   aliases?: string[]
   body: string
   previous?: string
+  urls?: string[]
+  previousUrls?: string[]
   sourceId?: string
 }
 
@@ -42,6 +44,8 @@ export function createLocalImageOutbox({
           aliases: value.imageAliasIds,
           previous: entry.before,
           body: entry.after,
+          previousUrls: entry.beforeUrls,
+          urls: entry.afterUrls,
           sourceId: entry.sourceId,
         })
         const selected = getCurrent()
@@ -53,6 +57,7 @@ export function createLocalImageOutbox({
         id,
         aliases: value.imageAliasIds,
         body: value.baseline,
+        urls: value.baselineImageUrls,
         sourceId: value.imageSourceId,
       })
       onSettled?.(value)

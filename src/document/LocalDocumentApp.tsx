@@ -5,6 +5,7 @@ import { rpc } from '../core/protocol'
 import { readLocalSnapshot } from '../core/local-workspace'
 import { Button } from '../newtab/ui'
 import LocalDocumentSidebar, { FileAccessSettingsButton } from './LocalDocumentSidebar'
+import type { MarkdownHeading } from './milkdown-metadata'
 import MarkdownEditor from './LazyMarkdownEditor'
 import { recallFile, rememberFile, markdownName, readFileHandle, relativeFile, type LocalFile, type FileHandle } from './local-files'
 import { createDraftPersistence, createLocalImageOutbox } from './local-document-session'
@@ -27,6 +28,7 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
   const [directoryBusy, setDirectoryBusy] = useState(false)
   const [directoryError, setDirectoryError] = useState('')
   const [directory, setDirectory] = useState<string>()
+  const [outline, setOutline] = useState<MarkdownHeading[]>()
   const navigationEpoch = useRef(0)
   const selectionEpoch = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout>>()
@@ -55,7 +57,7 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
     }
     // Resolve the stable file identity before exposing an editable document.
     // Remounting it after an asynchronous write can cancel a new image upload.
-    setLoading(false)
+    setLoading(false); setOutline(undefined)
     current.current = next; setFile(next); dirty.current = !!next.dirty
     setError(changedDisk !== undefined ? '磁盘文件已被其他程序修改，编辑草稿已保留，请选择版本' : next.handle && next.writable === false ? '未获得写入权限，当前内容只读；可重新授权后编辑' : '')
     setConflict(changedDisk !== undefined ? { disk: changedDisk, body: next.body } : undefined); conflictRef.current = changedDisk !== undefined
@@ -131,10 +133,10 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
         }
         const writer = await value.handle!.createWritable()
         try { await writer.write(value.body); await writer.close() } catch (cause) { await writer.abort().catch(() => {}); throw cause }
-        const selected = current.current
+        const selected = current.current; const beforeUrls = value.baselineImageUrls; const afterUrls = value.imageUrls
         const latest = selected && selected.handle === value.handle ? selected : value
-        value.baseline = value.body; latest.baseline = value.body
-        latest.pendingImageCleanup = [...(latest.pendingImageCleanup ?? []), { before: disk, after: value.body, sourceId: value.imageSourceId }]
+        value.baseline = value.body; latest.baseline = value.body; value.baselineImageUrls = afterUrls; latest.baselineImageUrls = afterUrls
+        latest.pendingImageCleanup = [...(latest.pendingImageCleanup ?? []), { before: disk, after: value.body, beforeUrls, afterUrls, sourceId: value.imageSourceId }]
         if (latest === value) { dirty.current = false; value.dirty = false; setStatus('已保存到原文件'); setError('') }
         // Commit the outbox before contacting the background. Notification failure
         // cannot turn a successful disk write into an apparent file conflict.
@@ -147,10 +149,10 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
     })
     return pending.current
   }
-  function change(body: string) {
+  function change(body: string, imageUrls?: string[]) {
     if (!current.current?.handle || current.current.writable === false) return
     selectionEpoch.current++
-    const next = { ...current.current, body, dirty: true }, id = recordId.current; current.current = next; setFile(next); dirty.current = true
+    const next = { ...current.current, body, ...(imageUrls !== undefined ? { imageUrls } : {}), dirty: true }, id = recordId.current; current.current = next; setFile(next); dirty.current = true
     void persist(next, id).catch(() => setError('编辑草稿暂时无法保存，请保持页面打开并重试保存'))
     setStatus('正在保存…')
     clearTimeout(timer.current); timer.current = setTimeout(save, 200)
@@ -216,9 +218,9 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
       {error.includes('允许访问文件网址') && <FileAccessSettingsButton />}
     </Toast>
     {conflict && <section aria-label="文件版本冲突" className={documentStyles.conflict()}>
-      <p>磁盘版本：{conflict.disk}</p><p>编辑版本：{file?.body}</p><Button onClick={() => { if (!current.current) return; const next = { ...current.current, body: conflict.disk, baseline: conflict.disk, dirty: false }; current.current = next; setFile(next); dirty.current = false; setConflict(undefined); conflictRef.current = false; setError(''); setStatus('已读取磁盘版本'); void rememberFile(next, recordId.current).catch(() => setError('草稿记录更新失败，请重试')) }}>使用磁盘版本</Button><Button onClick={() => { if (!current.current) return; current.current.baseline = conflict.disk; conflictRef.current = false; setConflict(undefined); void save() }}>保留编辑版本</Button>
+      <p>磁盘版本：{conflict.disk}</p><p>编辑版本：{file?.body}</p><Button onClick={() => { if (!current.current) return; const next = { ...current.current, body: conflict.disk, baseline: conflict.disk, baselineImageUrls: undefined, imageUrls: undefined, dirty: false }; current.current = next; setFile(next); dirty.current = false; setConflict(undefined); conflictRef.current = false; setError(''); setStatus('已读取磁盘版本'); void rememberFile(next, recordId.current).catch(() => setError('草稿记录更新失败，请重试')) }}>使用磁盘版本</Button><Button onClick={() => { if (!current.current) return; current.current.baseline = conflict.disk; current.current.baselineImageUrls = undefined; conflictRef.current = false; setConflict(undefined); void save() }}>保留编辑版本</Button>
     </section>}
-    {file && <div className={documentStyles.columns()}><aside className={documentStyles.sidebar()}><LocalDocumentSidebar body={file.body} directory={directory} active={file.url} browsing={browsing} busy={directoryBusy} error={directoryError} browse={() => void browseDirectory()} outline={() => { navigationEpoch.current++; setBrowsing(false); setDirectoryError('') }} open={openAddress} /></aside><section className={documentStyles.surface()} onClickCapture={event => {
+    {file && <div className={documentStyles.columns()}><aside className={documentStyles.sidebar()}><LocalDocumentSidebar body={file.body} headings={outline} directory={directory} active={file.url} browsing={browsing} busy={directoryBusy} error={directoryError} browse={() => void browseDirectory()} outline={() => { navigationEpoch.current++; setBrowsing(false); setDirectoryError('') }} open={openAddress} /></aside><section className={documentStyles.surface()} onClickCapture={event => {
       const anchor = (event.target as Element).closest('a')
       if (anchor?.protocol === 'file:' && markdownName(new URL(anchor.href).pathname)) {
         event.preventDefault(); event.stopPropagation(); void openAddress(anchor.href); return
@@ -233,7 +235,13 @@ export default function LocalDocumentApp({ address = '' }: { address?: string })
       }).catch(cause => setError(cause.message))
     }}>
       <input aria-label="文件名称" value={file.title} readOnly className={documentStyles.title()} />
-      <MarkdownEditor key={recordId.current} documentId={file.url} value={file.body} readonly={!file.handle || file.writable === false} onChange={change} onError={setError} resource={async (url, image) => {
+      <MarkdownEditor key={recordId.current} documentId={file.url} value={file.body} readonly={!file.handle || file.writable === false} onMeta={meta => {
+        setOutline(meta.outline)
+        if (current.current && !dirty.current && current.current.baselineImageUrls === undefined) {
+          current.current.baselineImageUrls = meta.imageUrls
+          current.current.imageUrls = meta.imageUrls
+        }
+      }} onChange={(body, meta) => change(body, meta.imageUrls)} onError={setError} resource={async (url, image) => {
         if (file.url) return new URL(url, file.url).href
         if (/^[a-z][a-z\d+.-]*:/i.test(url) || url.startsWith('#')) return url
         if (!image) return '#local:' + encodeURIComponent(url)

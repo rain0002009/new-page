@@ -379,7 +379,7 @@ export function collectionToMarkdown(
         if (options?.includeNotes) {
           itemCount++
           const noteTitle = item.title.trim() || '未命名笔记'
-          const desc = markdownDescription(item.body).trim()
+          const desc = (item.description ?? markdownDescription(item.body)).trim()
           if (desc) {
             const indentedDesc = desc
               .split(/\r?\n/)
