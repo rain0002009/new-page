@@ -91,10 +91,8 @@ export function TagChip({ tag, className = '' }: { tag: TagRecord; className?: s
 }
 
 export function TagList({ tags, label, className = '' }: { tags: TagRecord[]; label: string; className?: string }) {
-  const [open, setOpen] = useState(false)
   const [overflowing, setOverflowing] = useState(false)
   const rootRef = useRef<HTMLSpanElement>(null)
-  const closeTimer = useRef<number>()
 
   useLayoutEffect(() => {
     const node = rootRef.current
@@ -109,25 +107,13 @@ export function TagList({ tags, label, className = '' }: { tags: TagRecord[]; la
   if (!tags.length) return null
   return <span
     ref={rootRef}
-    className={`group/tags relative inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap align-middle text-[10px] ${className}`}
+    className={`pointer-events-none relative inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap align-middle text-[10px] ${className}`}
     aria-label={`${label}标签`}
-    tabIndex={0}
-    onFocus={() => setOpen(true)}
-    onBlur={() => setOpen(false)}
-    onMouseEnter={() => { if (closeTimer.current) window.clearTimeout(closeTimer.current); setOpen(true) }}
-    onMouseLeave={() => {
-      if (closeTimer.current) window.clearTimeout(closeTimer.current)
-      closeTimer.current = window.setTimeout(() => setOpen(false), 120)
-    }}
   >
     <span className="flex min-w-0 items-center gap-[4px] overflow-hidden">
       {tags.map(tag => <TagChip key={tag.id} tag={tag} />)}
     </span>
-    {overflowing && <span className="pointer-events-none absolute right-0 top-0 bottom-0 flex items-center bg-[#f9fcf3e6] px-[3px] text-[11px] text-[#66725f]" aria-hidden="true">...</span>}
-    {open && <span role="tooltip" className="absolute left-0 top-[calc(100%+6px)] z-40 block w-[220px] rounded-[10px] border border-solid border-[#d7e2cc] bg-[#fffffd] p-[8px] shadow-[0_16px_36px_#334c2b22]">
-      <span className="mb-[6px] block text-[9px] font-semibold text-form-label">{label}的标签</span>
-      <span className="flex flex-wrap gap-[5px]">{tags.map(tag => <TagChip key={tag.id} tag={tag} />)}</span>
-    </span>}
+    {overflowing && <span className="absolute right-0 top-0 bottom-0 flex items-center bg-[#f9fcf3e6] px-[3px] text-[11px] text-[#66725f]" aria-hidden="true">...</span>}
   </span>
 }
 

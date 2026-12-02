@@ -52,7 +52,7 @@ async function openSeededClient() {
   })
   const page = await context.newPage()
   await page.goto(`chrome-extension://${id}/chrome_url_overrides/newtab.html`)
-  return { page }
+  return { page, context }
 }
 
 async function openTagPicker(page: import('@playwright/test').Page) {
@@ -356,4 +356,51 @@ test('从编辑链接弹窗进入编辑并永久删除标签', async () => {
   await expect(confirmModal).toBeHidden()
   await expect(editModal).toBeHidden()
   await expect(editor.getByRole('option', { name: /工作/ })).toBeHidden()
+})
+
+test('卡片上的标签不拦截指针且点击标签区域可正常打开卡片', async () => {
+  const { page, context } = await openSeededClient()
+  await context.route('https://example.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Example</title>' }))
+
+  const linkCard = page.getByRole('article', { name: '链接 示例链接' })
+  const linkTag = linkCard.getByText('工作', { exact: true })
+  const linkTagBox = await linkTag.boundingBox()
+  expect(linkTagBox).not.toBeNull()
+
+  const linkHit = await page.evaluate(([x, y]) => {
+    const element = document.elementFromPoint(x, y)
+    return {
+      tagName: element?.tagName,
+      cursor: element ? getComputedStyle(element).cursor : null,
+    }
+  }, [linkTagBox!.x + linkTagBox!.width / 2, linkTagBox!.y + linkTagBox!.height / 2])
+  expect(linkHit.tagName).toBe('A')
+  expect(linkHit.cursor).toBe('pointer')
+
+  const linkOpened = context.waitForEvent('page')
+  await page.mouse.click(linkTagBox!.x + linkTagBox!.width / 2, linkTagBox!.y + linkTagBox!.height / 2)
+  const linkPage = await linkOpened
+  await expect(linkPage).toHaveURL(/example\.com/)
+  await linkPage.close()
+
+  const noteCard = page.getByRole('article', { name: '笔记 示例笔记' })
+  const noteTag = noteCard.getByText('个人', { exact: true })
+  const noteTagBox = await noteTag.boundingBox()
+  expect(noteTagBox).not.toBeNull()
+
+  const noteHit = await page.evaluate(([x, y]) => {
+    const element = document.elementFromPoint(x, y)
+    return {
+      tagName: element?.tagName,
+      cursor: element ? getComputedStyle(element).cursor : null,
+    }
+  }, [noteTagBox!.x + noteTagBox!.width / 2, noteTagBox!.y + noteTagBox!.height / 2])
+  expect(noteHit.tagName).toBe('A')
+  expect(noteHit.cursor).toBe('pointer')
+
+  const noteOpened = context.waitForEvent('page')
+  await page.mouse.click(noteTagBox!.x + noteTagBox!.width / 2, noteTagBox!.y + noteTagBox!.height / 2)
+  const notePage = await noteOpened
+  await expect(notePage).toHaveURL(/note=note/)
+  await notePage.close()
 })
