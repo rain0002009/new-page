@@ -117,11 +117,11 @@ test('已收藏待读与 Chrome 阅读清单双向联动，区分移除与标为
   await expect.poll(() => page.evaluate(async u => (await chrome.readingList.query({ url: u }))[0]?.hasBeenRead ?? null, url)).toBe(false)
 
   await page.getByRole('button', { name: /^阅读清单/ }).click()
-  const savedList = page.getByRole('list', { name: '已收藏待读', exact: true })
-  await expect(savedList.getByRole('link', { name: 'UnoCSS 指南', exact: true })).toBeVisible()
-  await savedList.getByRole('button', { name: '标为已读', exact: true }).click()
+  const list = page.getByRole('list', { name: '阅读清单', exact: true })
+  await expect(list.getByRole('link', { name: 'UnoCSS 指南', exact: true })).toBeVisible()
+  await list.getByRole('button', { name: '标为已读', exact: true }).click()
 
-  await expect(savedList).toHaveCount(0)
+  await expect(list).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '暂无待读', exact: true })).toBeVisible()
   await expect.poll(() => page.evaluate(async u => (await chrome.readingList.query({ url: u }))[0]?.hasBeenRead ?? null, url)).toBe(true)
 
@@ -129,7 +129,7 @@ test('已收藏待读与 Chrome 阅读清单双向联动，区分移除与标为
   await page.evaluate(async u => {
     await chrome.readingList.updateEntry({ url: u, hasBeenRead: false })
   }, url)
-  await expect(page.getByRole('list', { name: '已收藏待读', exact: true }).getByRole('link', { name: 'UnoCSS 指南', exact: true })).toBeVisible()
+  await expect(page.getByRole('list', { name: '阅读清单', exact: true }).getByRole('link', { name: 'UnoCSS 指南', exact: true })).toBeVisible()
 
   // External Chrome removeEntry clears saved link mark
   await page.evaluate(async u => {
@@ -138,7 +138,7 @@ test('已收藏待读与 Chrome 阅读清单双向联动，区分移除与标为
   await expect(page.getByRole('heading', { name: '暂无待读', exact: true })).toBeVisible()
 })
 
-test('未收藏浏览器阅读清单条目展示、总计数、标为已读、收藏入库与待选继承标记', async () => {
+test('未收藏浏览器条目融于同一阅读清单展示、总计数、标为已读、收藏入库与待选继承标记', async () => {
   const { page, context } = await openExtensionClient()
   const nativeUrl1 = `${origin}/web/react`
   const nativeUrl2 = `${origin}/web/guide`
@@ -153,21 +153,23 @@ test('未收藏浏览器阅读清单条目展示、总计数、标为已读、�
   await expect(navBtn).toContainText('2')
   await navBtn.click()
 
-  const browserList = page.getByRole('list', { name: '浏览器阅读清单条目', exact: true })
-  await expect(browserList.getByRole('link')).toHaveCount(2)
+  await expect(page.getByRole('heading', { name: '浏览器阅读清单条目' })).toHaveCount(0)
+  const list = page.getByRole('list', { name: '阅读清单', exact: true })
+  await expect(list).toHaveCount(1)
+  await expect(list.getByRole('link')).toHaveCount(2)
 
   // Mark one native entry as read
-  await browserList.getByRole('listitem').filter({ has: page.getByRole('link', { name: '原生条目一', exact: true }) }).getByRole('button', { name: '标为已读', exact: true }).click()
-  await expect(browserList.getByRole('link')).toHaveText(['原生条目二'])
+  await list.getByRole('listitem').filter({ has: page.getByRole('link', { name: '原生条目一', exact: true }) }).getByRole('button', { name: '标为已读', exact: true }).click()
+  await expect(list.getByRole('link')).toHaveText(['原生条目二'])
   await expect(navBtn).toContainText('1')
   await expect.poll(() => page.evaluate(async u => (await chrome.readingList.query({ url: u }))[0]?.hasBeenRead ?? null, nativeUrl1)).toBe(true)
 
   // Save the remaining native entry into Collection via button modal
-  await browserList.getByRole('button', { name: '收藏 原生条目二', exact: true }).click()
+  await list.getByRole('button', { name: '收藏 原生条目二', exact: true }).click()
   await page.getByRole('dialog', { name: '收藏到收藏块', exact: true }).getByRole('button', { name: '确认收藏', exact: true }).click()
 
-  await expect(browserList).toHaveCount(0)
-  await expect(page.getByRole('list', { name: '已收藏待读', exact: true }).getByRole('link', { name: '原生条目二', exact: true })).toBeVisible()
+  await expect(list.getByRole('link', { name: '原生条目二', exact: true })).toBeVisible()
+  await expect(list.getByRole('button', { name: '收藏 原生条目二', exact: true })).toHaveCount(0)
   await expect(navBtn).toContainText('1')
 
   // Collecting an Open Tab whose URL is already unread in Chrome Reading List inherits mark automatically
@@ -184,7 +186,7 @@ test('未收藏浏览器阅读清单条目展示、总计数、标为已读、�
   await expect(navBtn).toContainText('2')
 })
 
-test('设置开关关闭停止联动并隐藏原生分区，不支持 readingList 时静默降级', async () => {
+test('设置开关关闭停止联动并隐藏未收藏浏览器条目，不支持 readingList 时静默降级', async () => {
   const { page } = await openExtensionClient()
   const savedUrl = `${origin}/web/react`
   const nativeUrl = `${origin}/web/guide`
@@ -204,7 +206,7 @@ test('设置开关关闭停止联动并隐藏原生分区，不支持 readingLis
   await toggle.click()
   await expect(toggle).not.toBeChecked()
 
-  // Native section hidden and local saved reading item doesn't push to Chrome
+  // Native entry hidden and local saved reading item doesn't push to Chrome
   await expect(navBtn).toContainText('0')
   await page.getByRole('button', { name: '我的空间', exact: true }).click()
   const card = page.getByRole('article', { name: '链接 React 文档', exact: true })
@@ -213,7 +215,7 @@ test('设置开关关闭停止联动并隐藏原生分区，不支持 readingLis
   await expect(navBtn).toContainText('1')
   expect(await page.evaluate(async u => (await chrome.readingList.query({ url: u })).length, savedUrl)).toBe(0)
 
-  // Re-enable linkage reconciles local item to Chrome and restores native section
+  // Re-enable linkage reconciles local item to Chrome and shows native entry in the unified list
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await toggle.click()
   await expect(toggle).toBeChecked()
@@ -222,10 +224,11 @@ test('设置开关关闭停止联动并隐藏原生分区，不支持 readingLis
 
   // Dragging native entry onto left sidebar space saves it into space collection
   await navBtn.click()
-  const browserList = page.getByRole('list', { name: '浏览器阅读清单条目', exact: true })
-  await drag(page, browserList.getByRole('listitem').first(), page.getByRole('button', { name: '我的空间', exact: true }))
-  await expect(browserList).toHaveCount(0)
-  await expect(page.getByRole('list', { name: '已收藏待读', exact: true }).getByRole('link', { name: '原生未收藏', exact: true })).toBeVisible()
+  const list = page.getByRole('list', { name: '阅读清单', exact: true })
+  await expect(list.getByRole('link')).toHaveCount(2)
+  await drag(page, list.getByRole('listitem').filter({ has: page.getByRole('link', { name: '原生未收藏', exact: true }) }), page.getByRole('button', { name: '我的空间', exact: true }))
+  await expect(list.getByRole('link', { name: '原生未收藏', exact: true })).toBeVisible()
+  await expect(list.getByRole('button', { name: '收藏 原生未收藏', exact: true })).toHaveCount(0)
 
   // Degraded environment without chrome.readingList hides toggle and keeps local reading list functional
   const degraded = await openExtensionClient({ disableReadingListApi: true })
@@ -237,5 +240,5 @@ test('设置开关关闭停止联动并隐藏原生分区，不支持 readingLis
   await degradedCard.hover()
   await degradedCard.getByRole('button', { name: '加入阅读清单', exact: true }).click()
   await degraded.page.getByRole('button', { name: /^阅读清单/ }).click()
-  await expect(degraded.page.getByRole('list', { name: '已收藏待读', exact: true }).getByRole('link', { name: 'React 文档', exact: true })).toBeVisible()
+  await expect(degraded.page.getByRole('list', { name: '阅读清单', exact: true }).getByRole('link', { name: 'React 文档', exact: true })).toBeVisible()
 })

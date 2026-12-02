@@ -14,8 +14,6 @@ import SavedPageLink from './SavedPageLink'
 
 const readingListStyles = tv({
   slots: {
-    sections: 'flex flex-col gap-[24px]',
-    sectionTitle: 'm-0 mb-[10px] px-[4px] text-[12px] font-semibold text-[#7a876c]',
     list: 'm-0 p-0 list-none flex flex-col gap-[1px] rounded-[16px] overflow-hidden bg-[#ffffff45] border border-solid border-[#fffefa]',
     row: 'relative flex items-center gap-[14px] px-[22px] py-[19px] min-h-[76px] bg-[#ffffff36] border-0 border-b border-solid border-[#e1e8d875] last:border-b-0 outline-offset-[-3px] transition-colors duration-200 hover:bg-[#f8ffefad] [@media(max-width:650px)]:px-[13px] [@media(max-width:650px)]:py-[17px] [@media(max-width:650px)]:gap-[10px]',
     complete: 'h-[22px] w-[22px] shrink-0 p-0 rounded-full border-[1.5px] border-solid border-[#c4cfb6] bg-[#ffffff8a] text-transparent hover:text-ui-sage hover:bg-[#e6eddd] focus-visible:text-ui-sage focus-visible:bg-[#e6eddd]',
@@ -72,31 +70,20 @@ export function ReadingList({ doc, act, spaceId, browserEntries, onMarkBrowserRe
   }
 
   return <>
-    <div className={styles.sections()}>
-      {links.length > 0 && (
-        <SortableContext items={links.map(link => `todo:${link.id}`)} strategy={verticalListSortingStrategy}>
-          <ul className={styles.list()} aria-label="已收藏待读">
-            {links.map(link => <SavedReadingRow key={link.id} link={link} act={act} />)}
-          </ul>
-        </SortableContext>
-      )}
-      {browserEntries.length > 0 && (
-        <section aria-label="浏览器阅读清单条目">
-          <h2 className={styles.sectionTitle()}>浏览器阅读清单条目</h2>
-          <ul className={styles.list()} aria-label="浏览器阅读清单条目">
-            {browserEntries.map(entry => (
-              <BrowserReadingRow
-                key={entry.url}
-                entry={entry}
-                busy={markingUrl === entry.url}
-                onMarkRead={() => void handleMarkRead(entry.url)}
-                onSave={() => setSavingEntry(entry)}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
+    <SortableContext items={links.map(link => `todo:${link.id}`)} strategy={verticalListSortingStrategy}>
+      <ul className={styles.list()} aria-label="阅读清单">
+        {links.map(link => <SavedReadingRow key={link.id} link={link} act={act} />)}
+        {browserEntries.map(entry => (
+          <BrowserReadingRow
+            key={`browser:${entry.url}`}
+            entry={entry}
+            busy={markingUrl === entry.url}
+            onMarkRead={() => void handleMarkRead(entry.url)}
+            onSave={() => setSavingEntry(entry)}
+          />
+        ))}
+      </ul>
+    </SortableContext>
     <Toast message={error} onClose={() => setError('')} />
     <ModalPresence>
       {savingEntry && (

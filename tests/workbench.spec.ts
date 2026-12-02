@@ -1,4 +1,4 @@
-import { test, expect, chromium, type BrowserContext, type Page, type Locator } from '@playwright/test'
+﻿import { test, expect, chromium, type BrowserContext, type Page, type Locator } from '@playwright/test'
 import { createServer, type Server } from 'node:https'
 import { mkdtemp, mkdir, rm, rmdir, cp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -2792,7 +2792,7 @@ test('阅读清单使用独立清单排序，标题可打开，新加入和重�
   await addLink(page, '跨空间待办', `${origin}/web/react`)
   await page.getByRole('article', { name: '链接 跨空间待办', exact: true }).getByRole('button', { name: '加入阅读清单', exact: true }).click()
   await page.getByRole('button', { name: /^阅读清单/ }).click()
-  const list = page.getByRole('list', { name: '已收藏待读' })
+  const list = page.getByRole('list', { name: '阅读清单' })
   await expect(list.getByRole('link')).toHaveText(['先处理', '后处理', '跨空间待办'])
   await expect(list.getByRole('button', { name: /编辑|删除|移动|定位/ })).toHaveCount(0)
   await expect(page.getByRole('complementary', { name: '待选网页' })).toBeVisible()
@@ -2817,9 +2817,9 @@ test('阅读清单使用独立清单排序，标题可打开，新加入和重�
   const second = await openClient(undefined, true)
   await connectQuark(second.page)
   await second.page.getByRole('button', { name: /^阅读清单/ }).click()
-  await expect(second.page.getByRole('list', { name: '已收藏待读' }).getByRole('link')).toHaveText(['跨空间待办', '后处理', '先处理'])
+  await expect(second.page.getByRole('list', { name: '阅读清单' }).getByRole('link')).toHaveText(['跨空间待办', '后处理', '先处理'])
   await second.context.setOffline(true)
-  const secondList = second.page.getByRole('list', { name: '已收藏待读' })
+  const secondList = second.page.getByRole('list', { name: '阅读清单' })
   await drag(second.page, secondList.getByRole('listitem').last(), secondList.getByRole('listitem').first())
   await expect(secondList.getByRole('link')).toHaveText(['先处理', '跨空间待办', '后处理'])
   await second.context.close()
@@ -2827,7 +2827,7 @@ test('阅读清单使用独立清单排序，标题可打开，新加入和重�
   quark.unavailable = true
   const restarted = await openClient(second.profile, true)
   await restarted.page.getByRole('button', { name: /^阅读清单/ }).click()
-  await expect(restarted.page.getByRole('list', { name: '已收藏待读' }).getByRole('link')).toHaveText(['先处理', '跨空间待办', '后处理'])
+  await expect(restarted.page.getByRole('list', { name: '阅读清单' }).getByRole('link')).toHaveText(['先处理', '跨空间待办', '后处理'])
   quark.unavailable = false
   await sync(restarted.page)
   await sync(page)
@@ -3804,7 +3804,7 @@ test('WebDAV 旧版待办可读取，排序与备份恢复保留，拖入阅读�
   const { page, context } = await openClient()
   await connect(page, '/dav/', '历史空间')
   await page.getByRole('button', { name: /^阅读清单/ }).click()
-  const list = page.getByRole('list', { name: '已收藏待读' })
+  const list = page.getByRole('list', { name: '阅读清单' })
   await expect(list.getByRole('link')).toHaveText(['历史待办 A', '历史待办 B', '历史待办 C'])
   await drag(page, list.getByRole('listitem').last(), list.getByRole('listitem').nth(1))
   await expect(list.getByRole('link')).toHaveText(['历史待办 A', '历史待办 C', '历史待办 B'])
@@ -3848,7 +3848,7 @@ test('WebDAV 旧版待办可读取，排序与备份恢复保留，拖入阅读�
   await restored.page.getByRole('button', { name: '设置', exact: true }).click()
   await restored.page.getByLabel('导入备份').setInputFiles({ name: 'restored.json', mimeType: 'application/json', buffer: Buffer.from(backup) })
   await restored.page.getByRole('button', { name: /^阅读清单/ }).click()
-  await expect(restored.page.getByRole('list', { name: '已收藏待读' }).getByRole('link')).toHaveText(['历史待办 A', '历史待办 C', '历史待办 B'])
+  await expect(restored.page.getByRole('list', { name: '阅读清单' }).getByRole('link')).toHaveText(['历史待办 A', '历史待办 C', '历史待办 B'])
 })
 
 test('目标缓存有冲突时拒绝迁移，切回后两个版本仍可选择', async () => {
@@ -3984,7 +3984,7 @@ test('同排序值的收藏在卡片和块之间插入仍与占位一致', async
   await page.mouse.up()
   await expect(page.getByRole('region', { name: /^收藏块/ }).getByRole('heading', { level: 2 })).toHaveText(['历史收藏3', '新收藏1', '历史收藏 B0', '历史收藏 C0'])
   await page.getByRole('button', { name: /^阅读清单/ }).click()
-  await expect(page.getByRole('list', { name: '已收藏待读' }).getByRole('link')).toHaveText(['历史待办 A', '历史待办 B', '历史待办 C'])
+  await expect(page.getByRole('list', { name: '阅读清单' }).getByRole('link')).toHaveText(['历史待办 A', '历史待办 B', '历史待办 C'])
   await page.reload()
   await expect(page.getByRole('region', { name: /^收藏块/ }).getByRole('heading', { level: 2 })).toHaveText(['历史收藏3', '新收藏1', '历史收藏 B0', '历史收藏 C0'])
 })
@@ -4157,7 +4157,7 @@ test('特殊页面拖入后支持编辑、阅读清单和搜索打开，失败�
   await card.getByRole('button', { name: '加入阅读清单', exact: true }).click()
   await page.getByRole('button', { name: /^阅读清单/ }).click()
   let openedPromise = context.waitForEvent('page')
-  await page.getByRole('list', { name: '已收藏待读' }).getByRole('link').click({ button: 'middle' })
+  await page.getByRole('list', { name: '阅读清单' }).getByRole('link').click({ button: 'middle' })
   let opened = await openedPromise
   await expect(opened).toHaveURL('chrome://extensions/')
   await opened.close()
